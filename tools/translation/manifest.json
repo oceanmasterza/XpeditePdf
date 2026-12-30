@@ -1,0 +1,87 @@
+[
+  {
+    "url": "https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip",
+    "sha256": "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38",
+    "name": "python.zip"
+  },
+  {
+    "url": "https://files.pythonhosted.org/packages/47/fd/f380317a25375cbf461efd4ca766c34c73a338547280858463779735da52/ctranslate2-4.9.5-cp313-cp313-win_amd64.whl",
+    "sha256": "d0afb4e99871a7561d4ac2e8014b7641987f73a79c2c5a3455327f05ccf4ef42",
+    "name": "ctranslate2-4.9.5-cp313-cp313-win_amd64.whl"
+  },
+  {
+    "url": "https://files.pythonhosted.org/packages/a3/39/41b3c56beb8ced46bfb346a638ca588741fcd10b6e1143d9143787e1c66d/sentencepiece-0.2.3-cp313-cp313-win_amd64.whl",
+    "sha256": "84e9def430ca8cc848b84adb304ffb77bff151cfc7dc66eb881f0385258f536b",
+    "name": "sentencepiece-0.2.3-cp313-cp313-win_amd64.whl"
+  },
+  {
+    "url": "https://files.pythonhosted.org/packages/45/74/bb9161943fb65caf24e4bb04c788f5c7815e6cb78ac595e7f46781033c82/numpy-2.5.5-cp313-cp313-win_amd64.whl",
+    "sha256": "e0608d1585557b68dcb6a70a41654f7536567960afad79d91752d2863b242b68",
+    "name": "numpy-2.5.5-cp313-cp313-win_amd64.whl"
+  },
+  {
+    "url": "https://files.pythonhosted.org/packages/03/5e/5d53fea63184b75c8feac06df4c6ac13b63df5210fbcd1dbc73a99e4e726/pyyaml-6.0.5-cp313-cp313-win_amd64.whl",
+    "sha256": "3070a496f8da53a60a49c809704bb9114f12ddada9eac7c5adabf7b41dd62230",
+    "name": "pyyaml-6.0.5-cp313-cp313-win_amd64.whl"
+  },
+  {
+    "url": "https://huggingface.co/CristianRojaas/opus-mt-en-es-ct2-int8/resolve/452971fec59e5a4093f8630e55022909dc5beceb/config.json",
+    "sha256": "72901fbd8abd89fb5cf4a388f26fc681f5c4c58a1e1a88b30b879f107270e7ee",
+    "name": "en-es/config.json"
+  },
+  {
+    "url": "https://huggingface.co/CristianRojaas/opus-mt-en-es-ct2-int8/resolve/452971fec59e5a4093f8630e55022909dc5beceb/model.bin",
+    "sha256": "30c5c2de08329c61860777fbe471e2dd413f64adbde543b2848b5ac3b5d6f865",
+    "name": "en-es/model.bin"
+  },
+  {
+    "url": "https://huggingface.co/CristianRojaas/opus-mt-en-es-ct2-int8/resolve/452971fec59e5a4093f8630e55022909dc5beceb/README.md",
+    "sha256": "caf7c16e557759a57d4e30852b39a3569a7b086db2e405b385edba9d9719657a",
+    "name": "en-es/README.md"
+  },
+  {
+    "url": "https://huggingface.co/CristianRojaas/opus-mt-en-es-ct2-int8/resolve/452971fec59e5a4093f8630e55022909dc5beceb/shared_vocabulary.json",
+    "sha256": "5d57da3a8899ca0a45f085eff04c41553d784a981544702996001911b9dd0af1",
+    "name": "en-es/shared_vocabulary.json"
+  },
+  {
+    "url": "https://huggingface.co/CristianRojaas/opus-mt-en-es-ct2-int8/resolve/452971fec59e5a4093f8630e55022909dc5beceb/source.spm",
+    "sha256": "4dd547c24816a335e7b0b2e63376a8f1b3cbfc671eda5ab808dd44fdadaa8791",
+    "name": "en-es/source.spm"
+  },
+  {
+    "url": "https://huggingface.co/CristianRojaas/opus-mt-en-es-ct2-int8/resolve/452971fec59e5a4093f8630e55022909dc5beceb/target.spm",
+    "sha256": "e236ee6d866b635c0142114f8647f39831f9d92534aa2aad75c942f6a78ad0e3",
+    "name": "en-es/target.spm"
+  },
+  {
+    "url": "https://huggingface.co/CristianRojaas/opus-mt-es-en-ct2-int8/resolve/6eabf2f7d9f92dd52e38fe95c9da29f219613c19/config.json",
+    "sha256": "72901fbd8abd89fb5cf4a388f26fc681f5c4c58a1e1a88b30b879f107270e7ee",
+    "name": "es-en/config.json"
+  },
+  {
+    "url": "https://huggingface.co/CristianRojaas/opus-mt-es-en-ct2-int8/resolve/6eabf2f7d9f92dd52e38fe95c9da29f219613c19/model.bin",
+    "sha256": "44c5adc2c680f27c14c991e5ab7f74f38b41597153f7123bc8f6455f09a3b38b",
+    "name": "es-en/model.bin"
+  },
+  {
+    "url": "https://huggingface.co/CristianRojaas/opus-mt-es-en-ct2-int8/resolve/6eabf2f7d9f92dd52e38fe95c9da29f219613c19/README.md",
+    "sha256": "9cc9d5938973e15d56eb76448508fe8bdfb78e9bc8ea2c459b08748c111cbf27",
+    "name": "es-en/README.md"
+  },
+  {
+    "url": "https://huggingface.co/CristianRojaas/opus-mt-es-en-ct2-int8/resolve/6eabf2f7d9f92dd52e38fe95c9da29f219613c19/shared_vocabulary.json",
+    "sha256": "5d57da3a8899ca0a45f085eff04c41553d784a981544702996001911b9dd0af1",
+    "name": "es-en/shared_vocabulary.json"
+  },
+  {
+    "url": "https://huggingface.co/CristianRojaas/opus-mt-es-en-ct2-int8/resolve/6eabf2f7d9f92dd52e38fe95c9da29f219613c19/source.spm",
+    "sha256": "e236ee6d866b635c0142114f8647f39831f9d92534aa2aad75c942f6a78ad0e3",
+    "name": "es-en/source.spm"
+  },
+  {
+    "url": "https://huggingface.co/CristianRojaas/opus-mt-es-en-ct2-int8/resolve/6eabf2f7d9f92dd52e38fe95c9da29f219613c19/target.spm",
+    "sha256": "4dd547c24816a335e7b0b2e63376a8f1b3cbfc671eda5ab808dd44fdadaa8791",
+    "name": "es-en/target.spm"
+  }
+]

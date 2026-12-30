@@ -1,0 +1,14 @@
+* text=auto
+*.c text eol=lf
+*.cpp text eol=lf
+*.py text eol=lf
+*.json text eol=lf
+*.ps1 text eol=crlf
+*.xsd text eol=crlf
+*.svg text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+LICENSE text eol=lf
+REVISION text eol=lf
+packaging/revision.txt export-subst
+

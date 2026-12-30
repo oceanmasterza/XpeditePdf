@@ -1,0 +1,20 @@
+# Open a protected PDF for reading
+
+Source after 013a47b. The 0c3ecf4 binaries do not include this change.
+
+Choose **Open** and select a trusted, disposable PDF that you are authorised to read. Check its filename and folder. Type the matching password, preserving spaces and accents, then press Enter. Escape cancels. A second window requires its own prompt. This version supports nonempty entries up to 127 UTF-8 bytes. It rejects line breaks, nulls and invalid characters.
+
+You can turn pages, search for a phrase, follow the outline, use Night reading and present slides. The document remains read-only even with an owner password. Text selection, copying, forms, speech, translation, annotation, editing, saving, export, recovery and printing are disabled. No signature or identity checks are performed. Creating protected PDFs and opening protected PDFs as secondary inputs remain future work.
+
+## Implementation and evidence
+
+The interaction follows [Okular's document opening flow](https://github.com/KDE/okular/blob/master/part/part.cpp#L1298-L1387) and [PDF.js's password dialog](https://github.com/mozilla/pdf.js/blob/master/web/password_prompt.js#L62-L115). Both distinguish a request for a password from general loading errors. PDF.js also clears its entry field and tracks the active loading task. Reviewed 29 December 2026. This project keeps the credential local and uses the already bundled engine.
+
+* The worker returns a single-use number and a retry indicator. It closes the unopened candidate and its Windows file lock. It keeps only the original path, identity and requested discard decision while waiting. Opening another file or changing the prior session retires the request.
+* The active tab owns the modal. A fresh generation guards against stale callbacks on a reused Welcome tab. Finish the last requested page render first, so a cancelled open retains that view. A blocked or disconnected bridge cannot enqueue credentials.
+* The [Qt field](https://doc.qt.io/qt-6.11/qlineedit.html#text-prop) masks input immediately. The dialog checks the UTF-16 unit count against the mask length and validates UTF-8 length before submission. Calling setText with an empty value clears the field and its undo history.
+* The bridge submits directly on its local worker connection. There is no password store, generic request queue entry, command-line parameter or recovery operation. An in-memory copy can exist in Qt, Python, the OS and the engine. Secure erasure, system dumps and isolation from other local software are outside the guarantee.
+* The worker reopens with the normal source lock, checks the challenged identity and calls [PyMuPDF Document.authenticate](https://pymupdf.readthedocs.io/en/latest/classes/document/security.html) only for that original. A successful prompt requires result 2, 4 or 6 and is_encrypted false. In 1.28.2, needs_pass can remain true. Failed submissions produce a new prompt or a fixed message. A new attempt requires explicit user input.
+* The previous document and journal remain until the new state passes validation. An authenticated session serves an explicit list of display and navigation commands. Rendering omits words. Find returns locations. The initial seek-window reader and recovery scan are skipped. A PDF already openable without a prompt retains its prior permission checks.
+
+Run `.venv/Scripts/python -B -W error -m pytest -q tests/test_password_worker.py tests/test_password_dialog.py tests/test_password_window.py`. All protected inputs are generated locally. AES-128 and AES-256 samples use generated matching owner, user and equal credentials. Non-success is exercised with test doubles. Cases include accented input with spaces, file replacement, stale replies, shutdown, protected commands, current page, search hits, display and retention of dirty work. See [test results](TEST_RESULTS.md) for packaged and independent evidence. Other encryption schemes, protected output, certificate access, full screen reader compatibility and clean Windows remain unverified.

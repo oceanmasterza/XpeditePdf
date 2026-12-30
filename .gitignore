@@ -1,0 +1,16 @@
+.venv*/
+.deps/
+.cache/
+build/
+dist/
+tmp/
+output/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.vs/
+bin/
+obj/

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:simpleType name="dimension">
+    <xs:restriction base="xs:decimal">
+      <xs:minExclusive value="0"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="coordinate">
+    <xs:restriction base="xs:decimal">
+      <xs:minInclusive value="0"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="wordText">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+      <!-- Exclude XML whitespace, Unicode separators and NEXT LINE. -->
+      <xs:pattern value="[^\s\p{Z}&#x85;]+"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:complexType name="wordType">
+    <xs:simpleContent>
+      <xs:extension base="wordText">
+        <xs:attribute name="left" type="coordinate" use="required"/>
+        <xs:attribute name="top" type="coordinate" use="required"/>
+        <xs:attribute name="right" type="coordinate" use="required"/>
+        <xs:attribute name="bottom" type="coordinate" use="required"/>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+
+  <xs:complexType name="pageType">
+    <xs:sequence>
+      <xs:element name="word" type="wordType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="number" type="xs:positiveInteger" use="required"/>
+    <xs:attribute name="width" type="dimension" use="required"/>
+    <xs:attribute name="height" type="dimension" use="required"/>
+  </xs:complexType>
+
+  <xs:element name="words">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="page" type="pageType" minOccurs="1" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="version" type="xs:string" use="required" fixed="1"/>
+      <xs:attribute name="unit" type="xs:string" use="required" fixed="pt"/>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>XpeditePdf · Reader and Editor help</title>
+<style>
+:root{color-scheme:light dark;--paper:#fff;--ink:#142c40;--teal:#00695f;--line:#cbdadf;--wash:#edf7f5}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.65 "Segoe UI",system-ui,sans-serif}
+header{background:#112f43;color:white;border-bottom:5px solid #37c4ae}
+.wrap{max-width:1040px;margin:auto;padding:2rem 5%}
+header b{letter-spacing:.13em;text-transform:uppercase;color:#89e7d7;font-size:.8rem}
+h1{font-size:clamp(1.9rem,5vw,3rem);line-height:1.14;letter-spacing:-.035em;margin:.45em 0}
+h2{font-size:1.45rem;letter-spacing:-.02em;margin:0 0 .6rem}
+header p{max-width:62ch;margin:0;color:#d6e7ee}
+main{display:grid;grid-template-columns:13rem minmax(0,1fr);gap:2rem}
+nav{align-self:start;position:sticky;top:1rem}
+a{color:var(--teal);text-underline-offset:.2rem}
+nav a{display:block;padding:.4rem 0;border-bottom:1px solid var(--line);font-weight:600;text-decoration:none}
+a:hover{text-decoration:underline}a:focus-visible{outline:3px solid #e58c20}
+section{padding:1.4rem 0;border-bottom:1px solid var(--line);scroll-margin-top:1rem}
+section:first-of-type{padding-top:0}li{margin-bottom:.55rem}ol,ul{padding-left:1.35rem}
+kbd,code{font: .91em Consolas,monospace;overflow-wrap:anywhere}
+kbd{padding:.13em .35em;border:1px solid var(--line);border-radius:4px;white-space:nowrap}
+aside{padding:1rem;background:var(--wash);border-left:4px solid var(--teal)}
+table{width:100%;border-collapse:collapse}td,th{padding:.45rem .25rem;text-align:left;border-bottom:1px solid var(--line)}
+footer{margin-top:1.5rem}
+@media(prefers-color-scheme:dark){:root{--paper:#10232f;--ink:#ecf5f7;--teal:#79dfce;--line:#39515d;--wash:#183944}}
+@media(max-width:760px),print{main{display:block}nav{position:static;margin-bottom:2rem}}
+@media print{nav,footer{display:none}header,header b,header p,body{background:white;color:black}section{break-inside:avoid}.wrap{padding:.2rem}}
+</style>
+</head>
+<body id="top">
+<header><div class="wrap"><b>XpeditePdf &nbsp; / &nbsp; Windows x64</b>
+<h1>Reader and Editor help</h1>
+<p>Keep your place while you move from reading to editing. This guide works offline. Use your browser’s Find command to search it.</p></div></header>
+<main class="wrap">
+<nav aria-label="Help topics">
+<a href="#setup">Install and update</a><a href="#read">Read and find</a><a href="#edit">Edit and save</a>
+<a href="#scan">OCR and translation</a><a href="#pages">Pages and export</a><a href="#recover">Recovery and errors</a><a href="#keys">Keyboard shortcuts</a>
+</nav>
+<div>
+<section id="setup"><h2>Install and update</h2>
+<aside><strong>Engineering preview.</strong> Use copies of trusted documents. Keep a backup outside the installation folder. Permanent redaction and certificate validation remain unverified. A shape or highlight cannot securely remove information.</aside>
+<ol><li>Close both apps. Run <code>XpeditePdf-Setup.exe</code> and choose a new folder for your Windows account. The installer leaves your default PDF app unchanged.</li>
+<li>Open <strong>XpeditePdf Reader</strong> or <strong>XpeditePdf Editor</strong> from Start. For the portable edition, extract the entire ZIP and open <code>Reader.exe</code> or <code>Editor.exe</code>. Keep the accompanying folders together.</li>
+<li>Reopen this guide from <code>HELP.html</code> beside the executables. For a detailed walkthrough open <code>START-HERE.md</code> in a text editor.</li></ol>
+<p>To update, save your work, close both apps and uninstall the previous installation from Windows Settings under Apps. Keep your documents and any separately installed language pack. Install into a new folder and check that your language pair is available.</p></section>
+<section id="read"><h2>Read and find</h2>
+<p>Open a PDF, enter a page number and press Enter. Press <kbd>Ctrl+B</kbd> for bookmarks or <kbd>Ctrl+F</kbd> to search. Choose <strong>Find pages</strong> for a list of matching pages. If a scan has no searchable words, try OCR in Editor.</p>
+<p>Press <kbd>Ctrl+0</kbd> to fit the page. Zoom with Ctrl and the mouse wheel. Hold the middle mouse button to pan. For an internal link, Ctrl+click it or press <kbd>Ctrl+Shift+K</kbd> to list destinations. External websites and file actions stay inactive.</p>
+<p>Use <kbd>Alt+Left</kbd> and <kbd>Alt+Right</kbd> to retrace jumps. Each tab keeps its own reading history. Editing the document can clear this history.</p></section>
+<section id="edit"><h2>Edit and save a copy</h2>
+<ol><li>Drag across words and choose <strong>Highlight</strong>. Choose <strong>Edit</strong> to continue in Editor at the same position.</li>
+<li>For a short correction, select words, choose <strong>Replace text</strong>, type the replacement and select <strong>Preview</strong>. Check spacing, font and colour before choosing <strong>Apply</strong>. Some linked, overlapping or complex text cannot be changed safely.</li>
+<li>Choose <strong>Edit image</strong> to review supported images and select a replacement. Inspect its crop and proportions. Use <strong>Undo</strong> to reverse an unwanted change.</li>
+<li>Choose <strong>Save a copy</strong> and a new name in a writable local folder. Reopen that copy and check the changed pages before sharing. Keep the original.</li></ol>
+<p>For unavailable commands, press <kbd>Ctrl+K</kbd> and search by name. Check whether the command needs Editor, a selection or a writable document. Password-protected files open for reading only with a valid password.</p></section>
+<section id="scan"><h2>OCR and offline translation</h2>
+<p>Choose <strong>OCR range</strong> in Editor. Select the pages and installed recognition language, then start. Pages with existing text may be skipped. Search for a known phrase and use <strong>Review OCR</strong> to compare the words with the scan. Check names, dates and totals manually.</p>
+<p>Translation requires a separate matching language pack. The base installer omits the models. With the English–Spanish pack installed, select text and choose <strong>Translate</strong> or choose the page range for a longer document. Run OCR on image-only pages first. Check both columns, especially numbers, measurements and warnings. Bilingual exports can include hidden text from the original.</p></section>
+<section id="pages"><h2>Rearrange, export and print</h2>
+<p>In Editor, open <strong>Pages</strong> to organise sheets, append a PDF or extract a range. To split a document, choose <strong>Split into files</strong> and a new destination folder. Some structures prevent safe splitting.</p>
+<p>Choose <strong>Export</strong> and the output format. Open the result in its intended viewer to check page breaks, reading order and tables. Conversion can change layout. Press <kbd>Ctrl+P</kbd> to review page range, scaling, paper and orientation before printing.</p></section>
+<section id="recover"><h2>Recovery and errors</h2>
+<ul><li><strong>A job is taking too long.</strong> Choose Cancel once and wait for the status to settle. A disk write already in progress may need to finish.</li>
+<li><strong>The application closed unexpectedly.</strong> Reopen the same unchanged source under the same Windows account. If recovery is offered, restore the work, check it and save a new copy. Recovery covers supported edits and cannot replace a backup.</li>
+<li><strong>Saving failed.</strong> Keep the tab open. Check disk space and permissions. Close other programs holding the destination, then choose a different unused filename. If the source changed outside the app, preserve both versions.</li>
+<li><strong>Reporting a problem.</strong> Record the build identifier from <code>BUILD.txt</code>, Windows version, display scale, page count and exact steps. Use a synthetic example. Leave out personal documents, passwords and recovery files.</li></ul></section>
+<section id="keys"><h2>Keyboard shortcuts</h2>
+<table><thead><tr><th>Keys</th><th>Action</th></tr></thead><tbody>
+<tr><td>Ctrl+K</td><td>Find a command</td></tr><tr><td>Ctrl+T</td><td>Open in new tabs</td></tr>
+<tr><td>Ctrl+Home / End</td><td>First / last page with Ctrl held</td></tr>
+<tr><td>PgUp / PgDown</td><td>Previous / next page</td></tr><tr><td>Ctrl+2</td><td>Toggle continuous scrolling</td></tr>
+<tr><td>Ctrl+R</td><td>Rotate clockwise in Editor</td></tr><tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
+<tr><td>Ctrl+W</td><td>Close the current tab</td></tr></tbody></table></section>
+<footer><a href="#top">Back to top ↑</a></footer>
+</div></main></body></html>
