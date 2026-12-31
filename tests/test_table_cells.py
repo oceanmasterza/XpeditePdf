@@ -29,7 +29,7 @@ ROWS = [
 ]
 
 
-def invoice(case="normal", rows=ROWS, *, spacing=None):
+def invoice(case="normal", rows=ROWS, *, spacing=None, middle_offset=None):
     out = BytesIO()
     c = Canvas(out, pagesize=(480, 300), invariant=True)
     c.setFont("Helvetica-Bold", 10)
@@ -56,6 +56,8 @@ def invoice(case="normal", rows=ROWS, *, spacing=None):
             if case == "cross" and (r, col) == (3, 1):
                 x = XS[2] - 15
             y = YS[r] - (14 if "\n" in value else 21)
+            if (r, col) == (1, 1) and middle_offset is not None:
+                y = YS[r] - middle_offset
             for j, line in enumerate(value.split("\n")):
                 c.drawString(x, y - j * 13, line, charSpace=spacing if (r, col) == (1, 1) else None)
     if case == "blend":

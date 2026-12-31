@@ -6,7 +6,7 @@ from collections import OrderedDict, deque
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIntValidator, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -93,12 +93,15 @@ class FileTitle(QLabel):
 
     def show_name(self, name):
         self.name = name
-        metrics, width = self.fontMetrics(), self.width()
+        metrics = self.fontMetrics()
+        suffix_width = metrics.horizontalAdvance(name[-4:]) if name.lower().endswith(".pdf") else 0
+        self.setMinimumWidth(max(50, suffix_width))
+        width = self.width()
         text = metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, width)
         # Middle elision can leave only the last two letters in a tight header.
         if name.lower().endswith(".pdf") and not text.endswith(name[-4:]):
             suffix = name[-4:]
-            room = width - metrics.horizontalAdvance(suffix)
+            room = width - suffix_width
             if room >= 0:
                 prefix = metrics.elidedText(name[:-4], Qt.TextElideMode.ElideRight, room)
                 text = (
@@ -107,6 +110,11 @@ class FileTitle(QLabel):
                     else suffix
                 )
         self.setText(text)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self.show_name(self.name)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -425,6 +433,7 @@ class Window(QMainWindow):
             "Ctrl+Y": self.redo.click,
             "Ctrl+F": self.show_find,
             "Ctrl+K": self.find_command,
+            "F1": self.offline_help,
             "Ctrl+B": self.outline,
             "Ctrl+Shift+K": self.page_links,
             "Ctrl+R": lambda: self.rotate.click() if self.editor else None,
@@ -447,7 +456,7 @@ class Window(QMainWindow):
             "Escape": self.escape,
         }.items():
             shortcut = QShortcut(QKeySequence(key), self, activated=fn)
-            if key in ("Alt+Left", "Alt+Right"):
+            if key in ("Alt+Left", "Alt+Right", "F1"):
                 shortcut.setAutoRepeat(False)
         from .toolbars import setup
 
@@ -970,6 +979,24 @@ class Window(QMainWindow):
 
         return start(self)
 
+    def offline_help(self):
+        if (
+            self.presentation
+            or QApplication.activeModalWidget()
+            or QApplication.activePopupWidget()
+        ):
+            return
+        from .offline_help import Guide
+
+        dialog = Guide(self)
+        dialog.open()
+        return dialog
+
+    def measure_drawing(self):
+        from .measurements import start
+
+        return start(self)
+
     def show_documents(self):
         if self.workspace is None:
             return
@@ -1045,12 +1072,16 @@ class Window(QMainWindow):
         links = item("Links on this page…\tCtrl+Shift+K", self.page_links)
         links.setEnabled(available)
         links.setToolTip("List internal links or Ctrl+click a link to follow it in this PDF")
+        measure = item("Measure drawing…", self.measure_drawing)
+        measure.setEnabled(available and compare.isEnabled())
+        measure.setToolTip("Calibrate one region to estimate distance, perimeter and area")
         menu.addSeparator()
         for action in ("Save", "Restore", "Forget"):
             item(f"{action} workspace…", lambda op=action: self.workspace_action(op))
         menu.addSeparator()
         item("Customise toolbars\u2026", self.customise_toolbars)
         item("Find command…\tCtrl+K", self.find_command)
+        item("Offline help…\tF1", self.offline_help)
         return menu
 
     def customise_toolbars(self):
@@ -1585,6 +1616,11 @@ class Window(QMainWindow):
 
         start(self)
 
+    def visual_signature(self):
+        from .signature import start
+
+        start(self)
+
     def add_note(self):
         from .sticky_note import start
 
@@ -1692,7 +1728,7 @@ class Window(QMainWindow):
             self.search.setFocus()
             self.search.selectAll()
 
-    def page_links(self, index=None, x=None, y=None):
+    def page_links(self, index=None, x=None, y=None, end_x=None, end_y=None):
         if (
             self.ready
             and self.path
@@ -1703,7 +1739,9 @@ class Window(QMainWindow):
         ):
             from .page_links import request
 
-            request(self, None if index is None else (x, y))
+            request(
+                self, None if index is None else (x, y), None if end_x is None else (end_x, end_y)
+            )
 
     def outline(self):
         if self.path and not self.busy:
@@ -1857,6 +1895,20 @@ class Window(QMainWindow):
         menu.addSeparator()
         menu.addAction("Crop page…", self.crop_page)
         menu.addAction("Resize page…", self.resize_page)
+        menu.addAction("Page background…", self.edit_background)
+        menu.addAction("Edit table row…", self.edit_table_row)
+        menu.addAction("Edit page links…", self.edit_links)
+        menu.addAction("Layer visibility…", self.edit_visibility)
+        menu.addAction("Edit vector path…", self.edit_vector)
+        signature = menu.addAction("Add visual signature…", self.visual_signature)
+        signature.setEnabled(
+            bool(
+                self.editor
+                and self.ready
+                and self.state.get("can_copy")
+                and not self.state.get("reason")
+            )
+        )
         menu.addAction("Check scan orientation…", self.scan_orientation)
         menu.addAction("Straighten scan…", self.straighten)
         if self.state.get("numbered"):
@@ -1994,6 +2046,31 @@ class Window(QMainWindow):
 
     def replace_text(self):
         from .text_choice import start
+
+        start(self)
+
+    def edit_background(self):
+        from .background import start
+
+        start(self)
+
+    def edit_table_row(self):
+        from .table_row import start
+
+        start(self)
+
+    def edit_links(self):
+        from .edit_links import start
+
+        start(self)
+
+    def edit_visibility(self):
+        from .visibility import start
+
+        start(self)
+
+    def edit_vector(self):
+        from .vectors import start
 
         start(self)
 

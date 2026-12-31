@@ -182,6 +182,26 @@ def apply(doc, page, op, cancel):
         from .ocr.word_store import unpack
 
         add_layer(page, unpack(op["words"], cancel))
+    elif kind == "visibility":
+        from .visibility import apply as apply_visibility
+
+        apply_visibility(doc, op, cancel)
+    elif kind == "vector":
+        from .vectors import apply as edit_path
+
+        edit_path(doc, page, op, cancel)
+    elif kind == "table_row":
+        from .table_row import apply as edit_row
+
+        edit_row(doc, page, op, cancel)
+    elif kind == "edit_link":
+        from .edit_link import apply as apply_link
+
+        apply_link(doc, op, cancel)
+    elif kind == "image_paint":
+        from .image_paint import apply as paint_image
+
+        paint_image(doc, page, op, cancel)
     elif kind == "crop_image":
         from .crop import apply as crop_image
 

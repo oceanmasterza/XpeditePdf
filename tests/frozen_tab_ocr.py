@@ -24,7 +24,7 @@ from tools.verify_bundle import check_folder
 SCANS = (("North ledger.pdf", 1), ("South ledger.pdf", 9))
 
 
-def fixtures(profile):
+def fixtures(profile, *, large=False, portfolio=False):
     """Reuse two ground-truth ledger images without any PDF text layer."""
     import pypdfium2 as pdfium
     from pypdf import PdfReader
@@ -34,10 +34,15 @@ def fixtures(profile):
     from benchmarks.ocr_range import ledger
 
     documents = []
-    for name, number in SCANS:
+    scans = list(SCANS)
+    if portfolio:
+        scans.extend((f"Book {i}.pdf", i) for i in range(2, 6))
+    for name, number in scans:
         path = profile / name
         require(not os.path.lexists(path), "Expected a fresh fixture")
         image, text = ledger(number)
+        if large:
+            image = image.resize((3060, 3960)).convert("RGB")
         require(text.count(str(8200 + number)) == 1, "Unexpected ledger text")
         pdf = Canvas(str(path), pagesize=(612, 792), invariant=True)
         pdf.drawImage(ImageReader(image), 0, 0, 612, 792)
@@ -54,7 +59,7 @@ def fixtures(profile):
             with closing(doc[0]) as sheet, closing(sheet.get_textpage()) as words:
                 require(not page.extract_text() and not words.count_chars(), "Existing text layer")
         documents.append(path)
-    require(digest(documents[0]) != digest(documents[1]), "Scans must differ")
+    require(len(set(map(digest, documents))) == len(documents), "Scans must differ")
     return documents
 
 
@@ -109,7 +114,17 @@ def automate(phase, app, gui, profile):
         timeout=110,
     )
     for line in result.stdout.splitlines():
-        if line.startswith((b"Invoked ", b"Confirmed ", b"Found ", b"Missing ")):
+        if line.startswith(
+            (
+                b"Invoked ",
+                b"Confirmed ",
+                b"Found ",
+                b"Missing ",
+                b"SwitchMs ",
+                b"ZoomReadyMs ",
+                b"ZoomInvokeMs ",
+            )
+        ):
             print(line.decode("ascii", "replace"), flush=True)
     require(
         result.returncode == 0 and f"Confirmed {phase}".encode() in result.stdout.splitlines(),
@@ -193,7 +208,21 @@ def journals(profile, expected):
     return active
 
 
-def exercise(app, profile, documents, compare):
+def sample(gui, workers, phase, *, large=False):
+    from time import sleep
+
+    sleep(2.5 if large else 0.8)
+    require(set(gui.children(recursive=True)) == set(workers), "Unexpected process tree")
+    info = [p.memory_info() for p in (gui, *workers)]
+    data = dict(phase=phase, rss=[p.rss for p in info], private=[p.private for p in info])
+    if large:
+        data["cpu_ms"] = [
+            (times.user + times.system) * 1000 for times in (p.cpu_times() for p in (gui, *workers))
+        ]
+    print("Memory", json.dumps(data), flush=True)
+
+
+def exercise(app, profile, documents, compare, *, memory=False, large=False):
     with ExitStack() as stack:
         for source in documents:
             stack.enter_context(lock_source(source))
@@ -216,27 +245,53 @@ def exercise(app, profile, documents, compare):
             )
             first = identify_worker(gui, app)
             handles.append(retain(stack, first, gui, app))
-            automate("first", app, gui, profile)
+            automate("northZoom" if memory else "first", app, gui, profile)
             require(gui.children(recursive=True) == [first], "Expected only the first worker")
-            (original,) = journals(profile, documents[:1])
+            if memory:
+                sample(gui, [first], "northZoom", large=large)
+            else:
+                (original,) = journals(profile, documents[:1])
 
-            automate("second", app, gui, profile)
+            automate("southOpen" if memory else "second", app, gui, profile)
             workers = gui.children()
             require(len(workers) == 2 and first in workers, "Independent tab workers missing")
             second = next(p for p in workers if p != first)
             handles.append(retain(stack, second, gui, app))
             require(set(gui.children(recursive=True)) == {first, second}, "Unexpected subprocess")
-            require(journals(profile, documents)[0] == original, "First checkpoint replaced")
-            if compare:
-                status = compare_environment((first, second), gui, app)
-                print(f"Three worker runtime paths: {status}", flush=True)
+            if memory:
+                workers = [first, second]
+                sample(gui, workers, "southOpen", large=large)
+                phases = ["southZoom", "northReturn"]
+                if len(documents) == 6:
+                    automate("portfolioOpen", app, gui, profile)
+                    others = sorted(
+                        set(gui.children()) - set(workers), key=lambda p: p.create_time()
+                    )
+                    require(len(others) == 4, "Missing portfolio workers")
+                    for worker in others:
+                        handles.append(retain(stack, worker, gui, app))
+                    workers.extend(others)
+                    sample(gui, workers, "portfolioOpen", large=True)
+                    phases = ["portfolioSwitch"]
+                if large:
+                    phases.append("northResume")
+                for phase in phases:
+                    automate(phase, app, gui, profile)
+                    sample(gui, workers, phase, large=large)
+                automate("finish", app, gui, profile)
+            else:
+                require(journals(profile, documents)[0] == original, "First checkpoint replaced")
+                if compare:
+                    status = compare_environment((first, second), gui, app)
+                    print(f"Three worker runtime paths: {status}", flush=True)
 
-            automate("undoSecond", app, gui, profile)
-            require(_winapi.WaitForSingleObject(handles[1], 10000) == 0, "Second worker survived")
-            require(gui.children(recursive=True) == [first], "First worker was not retained")
-            require(journals(profile, documents[:1]) == [original], "Wrong checkpoint cleared")
-
-            automate("undoFirst", app, gui, profile)
+                automate("undoSecond", app, gui, profile)
+                require(
+                    _winapi.WaitForSingleObject(handles[1], 10000) == 0, "Second worker survived"
+                )
+                require(gui.children(recursive=True) == [first], "First worker was not retained")
+                require(journals(profile, documents[:1]) == [original], "Wrong checkpoint cleared")
+                automate("undoFirst", app, gui, profile)
             require(proc.wait(timeout=10) == 0, "Reader did not exit cleanly")
         finally:
             if proc.poll() is None:
@@ -244,7 +299,8 @@ def exercise(app, profile, documents, compare):
                 proc.wait(timeout=10)
             for handle in handles:
                 require(_winapi.WaitForSingleObject(handle, 10000) == 0, "Worker did not exit")
-    journals(profile, [])
+    if not memory or os.path.lexists(profile / "PDFToRuleThemAll/Recovery"):
+        journals(profile, [])
     require(not list(profile.rglob("*.dpapi")), "Orphaned checkpoint")
     require(set(profile.glob("*.pdf")) == set(documents), "Unexpected output PDF")
     for source in documents:
@@ -256,8 +312,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, default=ROOT / "dist/XpeditePdf")
     parser.add_argument("--compare-environment", action="store_true")
+    parser.add_argument("--memory", action="store_true")
+    parser.add_argument("--portfolio", action="store_true")
+    parser.add_argument("--scan-memory", action="store_true")
     parser.add_argument("--fixtures-only", action="store_true", help="No process or UI test.")
     args = parser.parse_args()
+    args.scan_memory = args.scan_memory or args.portfolio
+    args.memory = args.memory or args.scan_memory
+    if args.memory:
+        from tests.private_desktop import verify_runner
+
+        require(os.getenv("ASTRA_CHECK_DESKTOP"), "Private desktop required")
+        verify_runner()
     if not args.fixtures_only:
         bundle = args.bundle.resolve(strict=True)
         files = check_folder(bundle)
@@ -268,13 +334,25 @@ def main():
     with tempfile.TemporaryDirectory(dir=work, prefix="TabOCR-") as folder:
         profile = Path(folder) / "profile"
         profile.mkdir()
-        documents = fixtures(profile)
+        documents = fixtures(profile, large=args.scan_memory, portfolio=args.portfolio)
         if args.fixtures_only:
             print("Verified independent generated ledger rasters with no text layer.")
             return
         originals = [(identity(path), digest(path)) for path in documents]
-        exercise(app, profile, documents, args.compare_environment)
+        if args.memory:
+            print("Inputs", [item[1] for item in originals], flush=True)
+        exercise(
+            app,
+            profile,
+            documents,
+            args.compare_environment,
+            memory=args.memory,
+            large=args.scan_memory,
+        )
         require(originals == [(identity(p), digest(p)) for p in documents], "Original changed")
+        if args.memory:
+            print("Verified tab switches, zoom restoration, clean exit and unchanged inputs.")
+            return
         print("Verified startup and later tab OCR, search, undo, clean exit and original bytes.")
 
 

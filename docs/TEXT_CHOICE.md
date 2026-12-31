@@ -11,7 +11,20 @@ The allowed spacing is within ±6% of the fitted font size. At 18 pt this is ±1
 
 Typing never requests a render. An invalid fit or unavailable character keeps Apply disabled. Shorten the replacement or select a wider range in the document. The dialog checks that the file, page, revision and selected words still match before editing. Closing the dialog discards consent for that attempt.
 
-This workflow applies one uniform character spacing to a supported horizontal text run. It does not provide individual kerning pairs, scan pixel editing or redaction. For selections on several lines see [paragraph replacement](REFLOW.md). The PDF worker can reject unsupported font resources, ambiguous selections and content it cannot safely isolate.
+This workflow edits horizontal text. It cannot edit scan pixels or securely redact content. For selections on several lines see [paragraph replacement](REFLOW.md). The PDF worker can reject unsupported font resources, ambiguous selections and content it cannot safely isolate.
+
+## Pair kerning
+
+Editor can adjust several individual gaps on a single line.
+
+1. Select **October** in the Riverwalk brief and choose **Replace text**. Finish any wording changes first. Changing the wording clears pair settings.
+2. Place the cursor between **O** and **c**, or select those two letters. Check the pair shown beside **Kerning (pt)**. Enter `-0.5` to tighten that gap by half a point.
+3. Place the cursor between **o** and **b** in the same word. Enter `0.5`. The two adjustments balance. The characters between the two gaps should shift left, and the remaining letters should keep their positions.
+4. Preview the change. Check the size, pair count and nearby year. Apply, undo, redo and save a separate copy. Reopen it and select October again to inspect each gap. Set a pair to zero to remove just that adjustment or choose **Clear** to remove all pair settings. **Reset** affects uniform spacing.
+
+Pair adjustments are additional to uniform spacing. Each adjustment and the resulting spacing must stay within ±6% of both original and fitted font sizes. Widening a gap may reduce the fitted size to keep subsequent text in place. Reopening a fitted word uses its saved size and width. Undo before saving to restore the earlier size exactly.
+
+The editor can read simple numeric gaps between single-byte strings in one PDF text array. Gaps across spaces, complex positioning, changes that disappear at preview resolution and unsupported font encodings may be refused. Paragraph replacement still requires an uninterrupted string per row.
 
 ## Source verification
 

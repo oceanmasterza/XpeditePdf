@@ -1,10 +1,10 @@
 # Shared by generated Pages workflows after frozen_edit_helpers.ps1 verifies the Editor.
-function Invoke-SuiteMenu([string]$Name) {
+function Invoke-SuiteMenu([string]$Name, [string]$Button='Pages') {
     # App activation can dismiss a popup asynchronously. Retry opening only
     # if the exact popup disappeared before sending any activation key.
     for ($attempt=1;$attempt -le 4;$attempt++) {
         Start-Sleep -Milliseconds 400
-        Invoke-SuiteButton 'Pages'
+        Invoke-SuiteButton $Button
         $control = Wait-SuiteElement $Name
         if ($target.HasExited -or $control.Current.ProcessId -ne $TestProcessId) { throw "Lost Editor" }
         $rect = $control.Current.BoundingRectangle
@@ -20,7 +20,7 @@ function Invoke-SuiteMenu([string]$Name) {
                 [System.Windows.Automation.ControlType]::MenuItem)
             $rows = $menu.FindAll($descendants, $menuType).Count
             if ($rows -lt 1 -or $menu.Current.ProcessId -ne $TestProcessId) {
-                throw "Cannot identify the owned Pages menu"
+                throw "Cannot identify the owned $Button menu"
             }
             for ($i=0;$i -le $rows -and -not $control.Current.HasKeyboardFocus;$i++) {
                 if (-not [ManagementDialog]::MenuKey($popup,$TestProcessId,38)) {
@@ -72,6 +72,25 @@ public static class ManagementDialog {
     public static bool OpenPopup(IntPtr h,int pid) {
         int p; GetWindowThreadProcessId(h,out p);
         return p==pid && IsWindowVisible(h);
+    }
+    // Send only client messages to the verified hidden test dialog.
+    public static void VectorDrag(IntPtr h,int pid,int x,int y,int endX,int endY) {
+        if(String.IsNullOrEmpty(Environment.GetEnvironmentVariable("ASTRA_CHECK_DESKTOP")))
+            throw new Exception("Private desktop required");
+        for(int n=0;n<30 && OpenPopup(h,pid) && !IsWindowEnabled(h);n++)
+            System.Threading.Thread.Sleep(100);
+        uint[] sequence={0x200,0x201,0x200,0x202};
+        for(int i=0;i<sequence.Length;i++){
+            Point pt=new Point{x=i<2?x:endX,y=i<2?y:endY};
+            if(!OpenPopup(h,pid)) throw new Exception("Unowned dialog");
+            Console.WriteLine("Step "+i+" title "+Read(h)+" hwnd "+h+" enabled "+IsWindowEnabled(h)+" at "+pt.x+","+pt.y+" hit "+WindowFromPoint(pt));
+            if(!IsWindowEnabled(h) || Read(h)!="Edit vector path" ||
+               WindowFromPoint(pt)!=h || !ScreenToClient(h,ref pt) ||
+               pt.x<0 || pt.y<0 || pt.x>32767 || pt.y>32767 ||
+               !PostMessage(h,sequence[i],(IntPtr)(i==1 || i==2 ? 1 : 0),(IntPtr)(pt.x | pt.y<<16)))
+                throw new Exception("Lost verified vector dialog");
+            System.Threading.Thread.Sleep(140);
+        }
     }
     public static bool MenuKey(IntPtr h,int pid,uint key) {
         int p; GetWindowThreadProcessId(h,out p);

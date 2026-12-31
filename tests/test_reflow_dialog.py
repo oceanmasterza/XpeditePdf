@@ -46,6 +46,23 @@ def result(**changes):
     return preview(**(dict(size=15.5, lines=2) | changes))
 
 
+def test_long_link_instructions_are_scrollable(host):
+    note = " ".join(f"The link to page {i} follows 'topic {i}'." for i in range(1, 36))
+    dialog = choose(host, note=note)
+    instructions = dialog.note
+    assert instructions.isReadOnly() and instructions.toPlainText() == note
+    assert note in dialog.field.accessibleDescription()
+    assert instructions.verticalScrollBar().maximum() > 0
+    assert dialog.rect().contains(dialog.preview.geometry())
+    assert dialog.height() <= host.screen().availableGeometry().height()
+    instructions.setFocus()
+    QTest.keyClick(instructions, Qt.Key.Key_End, Qt.KeyboardModifier.ControlModifier)
+    assert instructions.verticalScrollBar().value() > 0
+    QTest.keyClick(instructions, Qt.Key.Key_Tab)
+    assert not instructions.hasFocus()
+    dialog.reject()
+
+
 @pytest.mark.parametrize("dark", [False, True])
 def test_paragraph_keyboard_preview_to_edit(host, dark):
     host.dark = dark
@@ -210,9 +227,12 @@ def test_paragraph_real_metrics_crop_and_command(tmp_path, host, angle, replacem
     assert source.read_bytes() == original
 
 
-def test_paragraph_through_document_process(tmp_path, app, editor):
+@pytest.mark.parametrize("alignment", ["left", "center", "right"])
+@pytest.mark.parametrize("initial", ["left", "center", "right"])
+@pytest.mark.parametrize("leading", [24, 28.5])
+def test_paragraph_through_document_process(tmp_path, app, editor, alignment, initial, leading):
     source, saved = tmp_path / "harbour.pdf", tmp_path / "updated.pdf"
-    original = reference.proof()
+    original = reference.proof(align=initial)
     source.write_bytes(original)
     editor.open_file(source)
     wait(lambda: editor.ready)
@@ -229,6 +249,10 @@ def test_paragraph_through_document_process(tmp_path, app, editor):
     wait(lambda: isinstance(app.activeModalWidget(), TextChoice))
     dialog = app.activeModalWidget()
     assert dialog.field.toPlainText() == " ".join(reference.ORIGINAL)
+    assert dialog.alignment.currentData() == initial
+    assert dialog.leading.text() == "24"
+    dialog.leading.setText(str(leading))
+    dialog.alignment.setCurrentText(alignment.title())
     text = " ".join(reference.EXPANDED)
     dialog.field.setPlainText(text)
     QTest.keyClick(dialog.field, Qt.Key.Key_Return)
@@ -241,5 +265,96 @@ def test_paragraph_through_document_process(tmp_path, app, editor):
     assert [w[4] for w in editor.canvas.selected] == text.split()
     editor.save(saved)
     wait(lambda: not editor.busy and saved.exists())
-    reference.compare(reference.proof(reference.EXPANDED), saved.read_bytes())
+    reference.compare(
+        reference.proof(reference.EXPANDED, align=alignment, leading=leading), saved.read_bytes()
+    )
     assert source.read_bytes() == original
+
+
+def test_alignment_only_requires_matching_fresh_preview(host):
+    dialog = choose(host)
+    assert dialog.alignment.accessibleName() == "Paragraph alignment"
+    dialog.alignment.setCurrentText("Center")
+    assert dialog.preview.isEnabled()
+    dialog.preview.click()
+    assert not dialog.alignment.isEnabled()
+    assert host.calls[-1][1]["alignment"] == "center"
+    host.answer(result(lines=3, alignment="right"))
+    assert not dialog.go.isEnabled()
+    dialog.preview.click()
+    host.answer(result(lines=3, alignment="center"))
+    assert dialog.go.isEnabled()
+    dialog.alignment.setCurrentText("Right")
+    assert not dialog.go.isEnabled()
+    dialog.alignment.setCurrentText("Left")
+    assert not dialog.preview.isEnabled()
+    dialog.reject()
+
+
+@pytest.mark.parametrize("initial", ["center", "right"])
+def test_detected_alignment_and_return_to_left(host, initial):
+    dialog = choose(host, alignment=initial)
+    assert dialog.alignment.currentData() == initial
+    assert not dialog.preview.isEnabled()
+    dialog.alignment.setCurrentText("Left")
+    dialog.preview.click()
+    assert host.calls[-1][1]["alignment"] == "left"
+    host.answer(result(lines=3, alignment="left"))
+    assert dialog.go.isEnabled()
+    dialog.go.click()
+    assert host.edits[-1][1]["alignment"] == "left"
+
+
+def test_height_only_enter_and_invalid_preview(host):
+    dialog = choose(host, leading=24)
+    assert dialog.leading.accessibleName() == "Line height in points"
+    for bad in ("0", "15", "36", "2.1.1", "NaN", "1e2", ""):
+        dialog.leading.setText(bad)
+        assert not dialog.preview.isEnabled() and not dialog.go.isEnabled()
+    dialog.leading.setText("27,5")
+    QTest.keyClick(dialog.leading, Qt.Key.Key_Return)
+    assert host.calls[-1][1]["leading"] == 27.5 and not dialog.leading.isEnabled()
+    host.answer(result(lines=3, leading=27))
+    assert not dialog.go.isEnabled()
+    dialog.preview.click()
+    host.answer(result(lines=3, leading=27.5))
+    assert dialog.go.isEnabled() and "27.5 pt line height" in dialog.fit.text()
+    dialog.leading.setText("24")
+    assert not dialog.go.isEnabled() and not dialog.preview.isEnabled()
+    dialog.reject()
+
+
+def test_embedded_reflow_worker(tmp_path, app, editor):
+    from tests.test_text_edge import vera
+
+    vera(tmp_path / "register.pdf", "Register")
+    face = "TextEdgeVera"
+    source, saved = tmp_path / "embedded.pdf", tmp_path / "saved.pdf"
+    source.write_bytes(reference.proof(face=face))
+    editor.open_file(source)
+    wait(lambda: editor.ready)
+    editor.show_find()
+    editor.search.setText(" ".join(reference.ORIGINAL))
+    QTest.keyClick(editor.search, Qt.Key.Key_Return)
+    wait(lambda: editor.ready and editor.select_result.isEnabled() and not editor.busy)
+    editor.select_result.click()
+    editor.replace.click()
+    wait(lambda: isinstance(app.activeModalWidget(), TextChoice))
+    dialog = app.activeModalWidget()
+    assert "embedded font" in dialog.field.accessibleDescription()
+    dialog.field.setPlainText("Read the café sign")
+    dialog.preview.click()
+    wait(lambda: not editor.busy and not dialog.pending)
+    assert "missing" in dialog.status.text() and not dialog.go.isEnabled()
+    assert not editor.state["dirty"]
+    revised = ("Check the tide before", "sunrise.")
+    dialog.field.setPlainText(" ".join(revised))
+    dialog.alignment.setCurrentText("Center")
+    dialog.preview.click()
+    wait(dialog.go.isEnabled)
+    assert dialog.crop.image is not None and not editor.state["dirty"]
+    dialog.go.click()
+    wait(lambda: editor.ready and editor.state["dirty"])
+    editor.save(saved)
+    wait(lambda: not editor.busy and saved.exists())
+    reference.compare(reference.proof(revised, face=face, align="center"), saved.read_bytes())

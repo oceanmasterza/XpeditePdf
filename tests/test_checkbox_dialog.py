@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QAccessible, QAccessibleActionInterface
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
@@ -110,6 +111,19 @@ def test_delayed_review_never_targets_a_different_view(parent, change):
         parent.state["revision"] += 1
     parent.answer({"boxes": [row()]} if change != "invalid" else {})
     assert not parent.findChild(Review)
+
+
+def test_accessible_toggle_matches_the_form_draft(parent):
+    dlg = review(parent)
+    action = QAccessible.queryAccessibleInterface(dlg.check).actionInterface()
+    action.doAction(QAccessibleActionInterface.toggleAction())
+    assert dlg.check.isChecked() and dlg.save.isEnabled()
+    assert dlg.model.state(0) is True
+    assert dlg.model.index(0, 3).data() == "Checked"
+    action.doAction(QAccessibleActionInterface.toggleAction())
+    assert not dlg.check.isChecked() and not dlg.model.changed
+    assert not dlg.save.isEnabled()
+    dlg.reject()
 
 
 def test_temporary_choices_and_keyboard_discard(parent, monkeypatch):
@@ -464,6 +478,24 @@ def test_ambiguous_group_reply_is_refused(issue):
         data["groups"].append(group())
     with pytest.raises(ValueError):
         choices(data, 2, radio=True)
+
+
+def test_choice_index_change_without_activation_updates_only_selected_row(parent):
+    start(parent, radio=True)
+    parent.answer(dict(boxes=[], groups=[group("Primary"), group("Secondary")]))
+    dlg = parent.findChild(Review)
+    wait(dlg.table.hasFocus)
+    dlg.combo.setCurrentIndex(1)
+    assert dlg.combo.currentText() == MAIN
+    assert dlg.model.state(0) == MAIN and dlg.model.changed == {0}
+    assert dlg.save.isEnabled()
+    dlg.table.selectRow(1)
+    assert dlg.combo.currentText() == WEST and dlg.model.changed == {0}
+    dlg.table.selectRow(0)
+    assert dlg.combo.currentText() == MAIN and dlg.model.changed == {0}
+    dlg.combo.setCurrentIndex(0)
+    assert not dlg.model.changed and not dlg.save.isEnabled()
+    dlg.reject()
 
 
 def test_repeated_group_labels_show_keys_and_track_distinct_choices(parent):

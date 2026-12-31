@@ -120,6 +120,33 @@ def automate(app, gui, source, phase, sha, previous_window=None, *, links=False)
     return int(match[1])
 
 
+def follow_edited_link(bundle, output, report):
+    """Use a fresh Reader profile so no Editor session can supply the destination."""
+    BASE.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(dir=BASE, prefix="run-"))
+    profile = folder / "profile"
+    profile.mkdir()
+    source = profile / SOURCE
+    source.write_bytes(output.read_bytes())
+    sha = digest(output)
+    require(digest(source) == sha, "Reader input differs from saved edit")
+    report.update(reader_run=folder.name, reader_input=sha)
+    app = bundle / "Reader.exe"
+    with lock_source(source):
+        stamp = identity(source)
+        with editor(app, source, report, "reader") as (proc, gui, _):
+            report["window"] = automate(app, gui, source, "follow", sha)
+            require(proc.wait(timeout=10) == 0, "Unexpected Reader exit")
+        require(identity(source) == stamp and digest(source) == sha, "Reader changed input")
+    require(
+        not any(profile.rglob("*.dpapi"))
+        and not any(profile.rglob(".pdf-work-*"))
+        and set(profile.rglob("*.pdf")) == {source},
+        "Reader left unexpected output",
+    )
+    print("Verified saved link in Reader, pages 1 -> 3 -> 1 -> 3.", flush=True)
+
+
 def linked_fixture():
     from io import BytesIO
 

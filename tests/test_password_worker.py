@@ -87,6 +87,16 @@ def test_only_screen_reading_after_authorised_open(tmp_path, role, monkeypatch):
         assert source.read() == original
 
 
+def test_parked_reader_keeps_authorised_view_only(tmp_path):
+    path, password, pixels = specimen(tmp_path)
+    job = Script(path, submit(password), VIEW, dict(action="release_render_cache"), VIEW)
+    _, opened, before, trimmed, after = job.run()
+    assert trimmed == {"data": {}, "pixels": False}
+    assert not opened["data"]["can_copy"] and before == after
+    assert b"".join(job.strips) == pixels * 2
+    check_private(password, job.replies)
+
+
 def test_authorised_internal_links_return_only_page_geometry(tmp_path):
     path = tmp_path / "Read only.pdf"
     password = token_hex(10)

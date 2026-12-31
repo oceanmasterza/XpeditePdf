@@ -219,7 +219,7 @@ class ImagePages(QScrollArea):
         self.up.clicked.connect(lambda: self.shift(-1))
         self.down.clicked.connect(lambda: self.shift(1))
         self.remove.clicked.connect(self.drop)
-        self.files.currentRowChanged.connect(self.controls)
+        self.files.itemSelectionChanged.connect(self.controls)
         self.order_keys = {
             (Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier): ("Alt+Up", self.up),
             (Qt.Key.Key_Down, Qt.KeyboardModifier.AltModifier): ("Alt+Down", self.down),
@@ -247,8 +247,13 @@ class ImagePages(QScrollArea):
                 return True
         return super().eventFilter(watched, event)
 
+    def selected_row(self):
+        # Accessibility selection can change independently of the keyboard cursor.
+        items = self.files.selectedItems()
+        return self.files.row(items[0]) if len(items) == 1 else -1
+
     def controls(self):
-        count, row = self.files.count(), self.files.currentRow()
+        count, row = self.files.count(), self.selected_row()
         self.add.setEnabled(count < MAX_PAGES)
         self.up.setEnabled(row > 0)
         self.down.setEnabled(0 <= row < count - 1)
@@ -288,7 +293,7 @@ class ImagePages(QScrollArea):
         self.files.setFocus()
 
     def shift(self, delta):
-        row = self.files.currentRow()
+        row = self.selected_row()
         destination = row + delta
         if row >= 0 and 0 <= destination < self.files.count():
             self.files.insertItem(destination, self.files.takeItem(row))
@@ -297,7 +302,7 @@ class ImagePages(QScrollArea):
             self.files.setFocus()
 
     def drop(self):
-        row = self.files.currentRow()
+        row = self.selected_row()
         if row >= 0:
             self.files.takeItem(row)
             self.number(row, self.files.count())

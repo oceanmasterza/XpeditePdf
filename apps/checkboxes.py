@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -59,6 +60,13 @@ def text_problem(value, limit, required):
     if not value.strip():
         return "Spaces alone are not a valid entry."
     return ""
+
+
+def draft_problem(choice, value):
+    problem = text_problem(value, choice.limit, choice.field.required)
+    if not problem and value != choice.before and value.rstrip(" ") == choice.before.rstrip(" "):
+        return "Changing only trailing spaces has no visible effect. Edit the text or restore it."
+    return problem
 
 
 def choices(data, pages, *, radio=False, dropdowns=False, text=False):
@@ -253,13 +261,7 @@ class ChoiceModel(QAbstractTableModel):
         choice = self.rows[row]
         self.values[row] = value
         if choice.limit:
-            problem = text_problem(value, choice.limit, choice.field.required)
-            if (
-                not problem
-                and value != choice.before
-                and value.rstrip(" ") == choice.before.rstrip(" ")
-            ):
-                problem = "Changing only trailing spaces has no visible effect. Edit the text or restore it."
+            problem = draft_problem(choice, value)
             if problem:
                 self.invalid[row] = problem
             else:
@@ -276,6 +278,18 @@ class ChoiceModel(QAbstractTableModel):
             for i in sorted(self.changed)
             if self.rows[i].field.kind == "Checkbox"
         ]
+
+    def replace_values(self, values):
+        # The full candidate has already passed the same checks as manual edits.
+        changed = {
+            i
+            for i, (item, value) in enumerate(zip(self.rows, values, strict=True))
+            if item.before != value
+        }
+        self.values = values
+        self.changed = changed
+        self.invalid.clear()
+        self.dataChanged.emit(self.index(0, 1), self.index(len(values) - 1, 3))
 
     def texts(self):
         return [
@@ -324,6 +338,15 @@ class Review(QDialog):
         head.addStretch()
         self.count = label("", "subtitle")
         head.addWidget(self.count)
+        self.data_button = QPushButton("Form data")
+        self.data_button.setAutoDefault(False)
+        menu = QMenu(self.data_button)
+        self.import_data = menu.addAction("Import values from JSON…")
+        self.export_data = menu.addAction("Export values to JSON…")
+        self.import_data.triggered.connect(lambda: self.exchange(False))
+        self.export_data.triggered.connect(lambda: self.exchange(True))
+        self.data_button.setMenu(menu)
+        head.addWidget(self.data_button)
         layout.addLayout(head)
         if text:
             help_text = (
@@ -391,7 +414,7 @@ class Review(QDialog):
         )
         layout.addWidget(self.details)
         self.check = QCheckBox("Checked in new copy")
-        self.check.clicked.connect(self.toggle)
+        self.check.toggled.connect(self.update_checkbox)
         layout.addWidget(self.check)
         pick = QHBoxLayout()
         self.pick_label = label("Choice in new copy")
@@ -403,7 +426,7 @@ class Review(QDialog):
         self.combo.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
-        self.combo.activated.connect(self.pick)
+        self.combo.currentIndexChanged.connect(self.pick)
         self.pick_row = -1
         pick.addWidget(self.pick_label)
         pick.addWidget(self.combo, 1)
@@ -429,7 +452,8 @@ class Review(QDialog):
             "No submission or required-field validation. Signatures have not been verified.",
             "subtitle",
         )
-        self.status.setAccessibleName("Copy status")
+        # Let QLabel expose its changing message as the accessible name.
+        self.status.setAccessibleDescription("Form review and copy status")
         layout.addWidget(self.status)
         self.problem = QPlainTextEdit()
         self.problem.setAccessibleName("Save problem")
@@ -512,15 +536,18 @@ class Review(QDialog):
             self.entry.setEnabled(bool(item.limit) and not self.pending and not self.expired)
             self.text_status(row)
         if has_options:
-            if self.pick_row != row:
-                self.combo.clear()
-                self.combo.addItems(list(item.options))
-                if self.dropdowns or self.include_text:
-                    self.combo.setAccessibleDescription(f"{f.kind} · {f.name}")
-                self.pick_row = row
-            self.combo.setCurrentText(value)
+            # Rebinding the editor to a row must never edit that row's draft.
+            with QSignalBlocker(self.combo):
+                if self.pick_row != row:
+                    self.combo.clear()
+                    self.combo.addItems(list(item.options))
+                    if self.dropdowns or self.include_text:
+                        self.combo.setAccessibleDescription(f"{f.kind} · {f.name}")
+                    self.pick_row = row
+                self.combo.setCurrentText(value)
         elif not item.limit:
-            self.check.setChecked(value)
+            with QSignalBlocker(self.check):
+                self.check.setChecked(value)
         required = "   ·   Required" if f.required else ""
         kind = f"{f.kind}   ·   " if self.dropdowns or self.include_text else ""
         self.details.setPlainText(
@@ -599,6 +626,8 @@ class Review(QDialog):
             if self.dismissal is not None:
                 self.dismissal.reject()
         editable = not self.pending and not self.expired
+        self.data_button.setEnabled(editable)
+        self.export_data.setEnabled(editable and not self.model.invalid)
         self.table.setEnabled(not self.pending)
         self.check.setEnabled(editable and selected_index(self.table).isValid())
         self.combo.setEnabled(editable and selected_index(self.table).isValid())
@@ -613,6 +642,17 @@ class Review(QDialog):
         self.save.setEnabled(editable and bool(self.model.changed) and not self.model.invalid)
         self.count.setText(f"{len(self.model.changed):,} of {len(self.model.rows):,} changed")
 
+    def update_checkbox(self, checked):
+        # An accessibility toggle changes checked state without emitting clicked.
+        row = selected_index(self.table).row()
+        if self.closed or self.pending or self.expired or row < 0:
+            return
+        item = self.model.rows[row]
+        if item.limit or item.options:
+            return
+        self.model.set_value(row, checked)
+        self.refresh()
+
     def toggle(self):
         row = selected_index(self.table).row()
         if self.closed or self.pending or self.expired or row < 0:
@@ -625,9 +665,7 @@ class Review(QDialog):
             self.combo.setFocus()
             self.combo.showPopup()
             return
-        self.model.set_value(row, not self.model.state(row))
-        self.check.setChecked(self.model.state(row))
-        self.refresh()
+        self.check.setChecked(not self.model.state(row))
 
     def switch_mode(self):
         if self.pending or not self.isVisible() or not self.live():
@@ -665,6 +703,95 @@ class Review(QDialog):
             self.refresh()
             return False
         return True
+
+    def exchange(self, exporting):
+        if self.pending or not self.isVisible() or not self.live():
+            return
+        from . import form_data
+
+        model = self.model
+        pages = self.document["count"]
+        before = tuple(model.values)
+        answer = QMessageBox.StandardButton
+
+        def valid():
+            return (
+                not self.pending
+                and self.isVisible()
+                and self.live()
+                and tuple(model.values) == before
+            )
+
+        def verify():
+            if not valid():
+                raise ValueError
+
+        try:
+            if exporting:
+                if model.invalid:
+                    return
+                reply = QMessageBox.question(
+                    self,
+                    "Export form data?",
+                    "The JSON file will contain every reviewed field name and value, including "
+                    "unchanged values, in plain text. Save it only in a private folder.",
+                    answer.Yes | answer.Cancel,
+                    answer.Cancel,
+                )
+                if reply != answer.Yes or not valid():
+                    return
+                name, _ = QFileDialog.getSaveFileName(
+                    self,
+                    "Export form data",
+                    "Form values.json",
+                    "JSON files (*.json)",
+                    options=QFileDialog.Option.DontConfirmOverwrite,
+                )
+                if not name or not valid():
+                    return
+                path = Path(name)
+                if not path.suffix:
+                    path = path.with_suffix(".json")
+                form_data.save(path, model.rows, pages, before, verify)
+                self.status.setText("Exported form data. The PDF and draft are unchanged.")
+                return
+            name, _ = QFileDialog.getOpenFileName(
+                self, "Import form data", "", "JSON files (*.json)"
+            )
+            if not name or not valid():
+                return
+            values = form_data.load(Path(name), model.rows, pages)
+            count = sum(a != b for a, b in zip(before, values, strict=True))
+            if not count:
+                self.status.setText("All imported values already match this draft.")
+                return
+            reply = QMessageBox.question(
+                self,
+                "Replace draft values?",
+                f"Importing will change {count:,} of {len(values):,} draft values. "
+                "This can replace unsaved edits. The PDF stays unchanged. "
+                "Only the reviewed fields are matched. The document and printed questions "
+                "may differ. Check the New copy column against the original before saving.",
+                answer.Yes | answer.Cancel,
+                answer.Cancel,
+            )
+            if reply != answer.Yes or not valid():
+                return
+            model.replace_values(values)
+            self.problem.hide()
+            self.problem.clear()
+            self.selected()
+            self.refresh()
+            self.status.setText("Imported form data. Check the New copy column before saving.")
+        except FileExistsError:
+            self.status.setText("That file already exists. Choose a new name.")
+        except (ValueError, OSError):
+            if not self.expired:
+                self.status.setText(
+                    "Cannot export. Choose a new local JSON file and check the draft."
+                    if exporting
+                    else "Cannot import. Check the form layout, field values and local JSON file."
+                )
 
     def accept(self):
         if self.pending or not self.model.changed or self.model.invalid or not self.live():

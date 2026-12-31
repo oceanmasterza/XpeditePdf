@@ -228,6 +228,11 @@ class Session:
         if identity(self.path) != self.stamp:
             raise RuntimeError("The source changed outside this window. Reopen before continuing.")
 
+    def release_render_cache(self):
+        """Each desktop document has a dedicated MuPDF process and store."""
+        self._display = None
+        pdf.TOOLS.store_shrink(100)
+
     def state(self):
         return dict(
             count=len(self.doc),
@@ -469,6 +474,18 @@ class Session:
                 and cache.excludes_block(current - boundary, key)
             ):
                 step += BLOCK
+            elif (
+                all_pages
+                and step % BLOCK == 0
+                and len(pages) <= MAX_MATCHING_PAGES - BLOCK
+                and (cached := cache.matching_pages(step, min(count, step + BLOCK), query))
+                is not None
+            ):
+                # Replay one block between cancellation and deadline checks.
+                # Highlighted hits still require fresh native geometry.
+                pages.extend(cached)
+                queried = True
+                step = min(count, step + BLOCK)
             else:
                 if not key or not cache.excludes(current, key):
                     queried = True
@@ -661,6 +678,12 @@ class Session:
             cached = None
             for op in operations:
                 guard(cancel)
+                if op["kind"] == "background":
+                    from .background import apply as apply_background
+
+                    cached = None
+                    apply_background(fresh, op, cancel, progress if op is past[-1] else None)
+                    continue
                 if op["kind"] == "number_pages":
                     from .number_pages import apply as add_numbers
                     from .number_verify import preflight
@@ -696,7 +719,17 @@ class Session:
 
                     organise(fresh, op, cancel, progress if op is past[-1] else None)
                     continue
-                if op["kind"] in ("delete", "replace", "image", "crop_image", "ocr", "ocr_range"):
+                if op["kind"] in (
+                    "delete",
+                    "replace",
+                    "image",
+                    "table_row",
+                    "image_paint",
+                    "crop_image",
+                    "vector",
+                    "ocr",
+                    "ocr_range",
+                ):
                     from .range_check import record_changes
 
                     with record_changes(fresh, op, cancel):
@@ -785,6 +818,23 @@ class Session:
 
                     validate(op)
                     op["margins"] = op["margins"].copy()
+                if kind == "table_row":
+                    from .table_row import validate
+
+                    validate(op)
+                    op["changes"] = [item.copy() for item in op["changes"]]
+                if kind == "edit_link":
+                    from .edit_link import validate
+
+                    validate(op)
+                    op["rect"] = op["rect"].copy()
+                if kind == "visibility":
+                    from .visibility import validate
+
+                    validate(op)
+                    op["visible"] = op["visible"].copy()
+                if kind == "vector" and isinstance(op.get("position"), list):
+                    op["position"] = op["position"].copy()
                 if kind == "crop_image":
                     from .crop import validate
 
@@ -899,7 +949,18 @@ class Session:
             ).strip()
         return info
 
-    def text_preview(self, index, rects, value, cancel, allow_substitute=False, spacing=None):
+    def text_preview(
+        self,
+        index,
+        rects,
+        value,
+        cancel,
+        allow_substitute=False,
+        spacing=None,
+        alignment=None,
+        leading=None,
+        kerning=None,
+    ):
         from .typography import prepare
 
         if self.reason:
@@ -913,6 +974,12 @@ class Session:
             allow_substitute=allow_substitute,
             spacing=spacing,
         )
+        if kerning is not None:
+            op["kerning"] = kerning
+        if leading is not None:
+            op["leading"] = leading
+        if alignment is not None:
+            op["alignment"] = alignment
         prepare(self.doc[index], op, cancel)
         with self._candidate([*self.past, op], cancel) as candidate:
             page = candidate[index]
@@ -923,6 +990,7 @@ class Session:
             pad = max(6, box.height * 0.6)
             if op["format_version"] == 3:
                 pad = min(pad, op["appearance"]["size"])
+                box.y1 += op["appearance"].get("extension", 0)
             area = (box + (-2 * pad, -pad, 2 * pad, pad)) & page.rect
             scale = min(6, 2000 / area.width, 700 / area.height)
             raster = page.get_pixmap(matrix=pdf.Matrix(scale, scale), clip=area, alpha=False)
@@ -935,6 +1003,9 @@ class Session:
                 font=style["font"],
                 spacing=style["spacing"],
                 **({"lines": style["lines"]} if "lines" in style else {}),
+                **({"kerning": style["kerning"]} if "kerning" in style else {}),
+                **({"leading": style["leading"]} if "leading" in style else {}),
+                **({"alignment": style["alignment"]} if "alignment" in style else {}),
             ), raster
 
     def ocr_preview(self, index, cancel):
@@ -995,6 +1066,16 @@ class Session:
                     raise ValueError("The saved copy did not pass the structural check.")
                 if order is not None and order != fingerprint(staged, cancel):
                     raise ValueError("The saved page order does not match the working copy.")
+                if any(op["kind"] == "table_row" for op in self.past):
+                    from .table_row import verify as verify_tables
+
+                    verify_tables(self.doc, staged, self.past, cancel)
+                if any(
+                    op["kind"] == "edit_link" or op.get("format_version") == 3 for op in self.past
+                ):
+                    from .edit_link import verify as verify_local_links
+
+                    verify_local_links(self.doc, staged, self.past, cancel)
                 if getattr(self.doc, "_import_links", None):
                     from .import_links import verify as verify_links
 

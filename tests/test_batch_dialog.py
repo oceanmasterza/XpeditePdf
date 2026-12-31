@@ -155,6 +155,35 @@ def test_rule_order_controls_round_trip(dialog, tmp_path, monkeypatch, dark):
     batch_flow.run_flow.assert_not_called()
 
 
+def test_rule_actions_follow_selection_without_cursor_move(dialog, monkeypatch):
+    d = dialog
+    d.tabs.setCurrentWidget(d.rules)
+    d.add_rule.click()
+    first, last = d.stack.widget(0), d.stack.widget(1)
+    first.prefix.setText("Pier")
+    flow = d.workflow()
+    d.order.clearSelection()
+    d.order.item(1).setSelected(True)
+    assert d.order.currentRow() == 0
+    assert d.stack.currentWidget() is last and d.up.isEnabled() and not d.down.isEnabled()
+    d.up.click()
+    assert d.stack.widget(0) is last
+    d.order.clearSelection()
+    d.order.item(1).setSelected(True)
+    d.remove_rule.click()
+    assert d.stack.count() == 1 and d.stack.currentWidget() is last
+    d.order.clearSelection()
+    assert not d.stack.isEnabled()
+    assert not any(b.isEnabled() for b in (d.up, d.down, d.add_rule, d.remove_rule))
+    d.delete_rule()
+    d.move_rule(-1)
+    d.new_rule()
+    assert d.stack.count() == 1 and d.stack.currentWidget() is last
+    monkeypatch.setattr(batch_flow, "load_flow", Mock(return_value=flow))
+    d.load.click()
+    assert d.stack.isEnabled() and d.workflow() == flow
+
+
 def test_rule_limits_before_dispatch(dialog):
     d = dialog
     ready(d)

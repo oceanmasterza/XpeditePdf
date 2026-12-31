@@ -1,8 +1,8 @@
+from functools import cache
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap, QPixmapCache
-from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QPushButton, QWidget
 from shiboken6 import isValid
 
@@ -26,22 +26,68 @@ class FocusDialog(QDialog):
             host.activateWindow()
 
 
+ICONS = Path(__file__).parent / "icons"
+
+
+@cache
+def _startup_icons():
+    # One-byte key length, two-byte PNG length, ASCII key and PNG bytes.
+    # Keep the empty window independent of JSON and SVG imports.
+    try:
+        with (ICONS / "startup.bin").open("rb") as stream:
+            raw = stream.read(256 * 1024 + 1)
+        if len(raw) > 256 * 1024 or not raw.startswith(b"XPI1"):
+            return {}
+        entries = {}
+        offset = 4
+        while offset < len(raw):
+            key_size = raw[offset]
+            size = int.from_bytes(raw[offset + 1 : offset + 3], "big")
+            start = offset + 3
+            split = start + key_size
+            offset = split + size
+            if not key_size or size < 24 or offset > len(raw) or len(entries) >= 256:
+                return {}
+            key = raw[start:split].decode("ascii")
+            if key in entries:
+                return {}
+            entries[key] = raw[split:offset]
+        return entries
+    except (OSError, UnicodeError):
+        return {}
+
+
+def _raster(name, color, size):
+    raw = _startup_icons().get(f"{size}/{color}/{name}")
+    if raw is not None:
+        edge = (size * 3).to_bytes(4, "big")
+        # Check PNG IHDR dimensions before asking Qt to allocate a pixel buffer.
+        if raw.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + edge * 2):
+            pix = QPixmap()
+            if pix.loadFromData(raw, "PNG") and pix.size() == QSize(size * 3, size * 3):
+                return pix
+    return None
+
+
+def _vector(name, color, size):
+    from PySide6.QtSvg import QSvgRenderer
+
+    source = (ICONS / (name + ".svg")).read_text(encoding="utf8").replace("currentColor", color)
+    pix = QPixmap(size * 3, size * 3)
+    pix.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pix)
+    QSvgRenderer(source.encode()).render(painter)
+    painter.end()
+    return pix
+
+
 def icon(name, color="#33465a", size=20):
     # Qt owns and evicts cached pixmaps on the GUI thread.
     key = f"XpeditePdf/icon/{size}/{color}/{name}"
     pix = QPixmap()
     if QPixmapCache.find(key, pix):
         return QIcon(pix)
-    source = (
-        (Path(__file__).parent / "icons" / (name + ".svg"))
-        .read_text()
-        .replace("currentColor", color)
-    )
-    pix = QPixmap(size * 3, size * 3)
-    pix.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pix)
-    QSvgRenderer(source.encode()).render(painter)
-    painter.end()
+    pix = _raster(name, color, size) or _vector(name, color, size)
     pix.setDevicePixelRatio(3)
     QPixmapCache.insert(key, pix)
     return QIcon(pix)

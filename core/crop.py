@@ -30,11 +30,10 @@ def validate(op):
         raise ValueError("Choose four edges in tenths of a percent. Keep part of the image.")
 
 
-def _box(page, draw, position, sides):
+def _box(page, draw, sides):
     # The native image matrix uses a top-left sample origin. A PDF Do paints
     # in a bottom-left unit square. The page rotation is applied last.
-    info = page.get_image_info()[position]
-    transform = pdf.Matrix(1, 0, 0, -1, 0, 1) * pdf.Matrix(info["transform"]) * view_rotation(page)
+    transform = pdf.Matrix(1, 0, 0, -1, 0, 1) * pdf.Matrix(draw.transform) * view_rotation(page)
     a, b, c, d, _, _ = transform
     if not all(isfinite(v) for v in transform) or not (
         (a and d and b == c == 0) or (b and c and a == d == 0)
@@ -58,7 +57,7 @@ def _box(page, draw, position, sides):
     return x, y, w, h
 
 
-def _operator_end(page, chosen, cancel):
+def _operator_end(page, chosen, cancel, *, allow_clip=False):
     """Find Do using native token boundaries, including split path state.
 
     q and Q isolate the clip but do not isolate a pending PDF current path.
@@ -95,8 +94,10 @@ def _operator_end(page, chosen, cancel):
                     if raw[end - 2 : end] != b"Do":
                         raise ValueError("Could not verify image operator boundary.")
                     if path or text:
-                        raise ValueError("An unfinished path or text object prevents cropping.")
-                    if clipped:
+                        raise ValueError(
+                            "An unfinished path or text object prevents isolating this image."
+                        )
+                    if clipped and not allow_clip:
                         raise ValueError("This image is already clipped. Undo the crop first.")
                     return raw, end
             if op == "q":
@@ -134,7 +135,7 @@ def apply(doc, page, op, cancel):
     index = op["occurrence"]
     chosen = drawings[index]
     _check_image_change(doc, chosen.xref, cancel, global_change=False)
-    box = _box(page, chosen, index, op["trim"])
+    box = _box(page, chosen, op["trim"])
     raw, end = _operator_end(page, chosen, cancel)
     before = placements._appearance(page, chosen)
     guard(cancel)

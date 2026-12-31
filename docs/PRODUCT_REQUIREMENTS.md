@@ -42,12 +42,12 @@ Run `python -B -m tools.acceptance` for the current counts, failed targets and d
 | A05 | Font identification and matching | Inspect embedded, subset and unavailable fonts. Type missing glyphs, review any substitution before saving and verify resulting glyphs and text extraction. | [P](TEXT_EDGE.md) |
 | A06 | Text styling | Change spacing, kerning, line height and alignment separately. Verify baselines and advance widths against known coordinates. | [P](TRACKING_REFERENCE.md) |
 | A07 | Replace, crop and edit images | Modify a single use of a reused image. Check clipping, resolution, orientation, mask and untouched instances in independent renders. | [P](IMAGE_CHOICE.md#crop-one-placement) |
-| A08 | Object and vector operations | Select, move, transform and delete shapes and paths. Check geometry, stacking, hit tests and undo across rotation and cropping. | U |
-| A09 | Layers, transparency and backgrounds | Change layer visibility, opacity and background. Reopen and check optional content, blends and screen versus print flags. | U |
-| A10 | Tables and links | Change a cell, row and hyperlink. Verify cell alignment, text order and link rectangles or destinations after reflow. | U |
+| A08 | Object and vector operations | Select, move, transform and delete shapes and paths. Check geometry, stacking, hit tests and undo across rotation and cropping. | [P](VECTORS.md) |
+| A09 | Layers, transparency and backgrounds | Change layer visibility, opacity and background. Reopen and check optional content, blends and screen versus print flags. | [P](LAYERS.md) |
+| A10 | Tables and links | Change a cell, row and hyperlink. Verify cell alignment, text order and link rectangles or destinations after reflow. | [P](EDIT_LINKS.md) |
 | A11 | Watermarks, headers and footers | Apply to a page range. Verify handling of cropped and rotated pages, removal and non-target pages. Source supports removable headers, footers and text watermarks, including after reopening. Native package checks remain open. | [P](PAGE_NUMBERS.md#headers-and-footers) |
 | A12 | Page and Bates numbering | Apply prefix, padding, start and ranges to multiple files. Check unique values, order, gaps and undo. Fixed disjoint intervals on a single document only. | [P](PAGE_NUMBERS.md) |
-| A13 | Selection, guides and snapping | Multi-select across overlaps and snap to guides at different zoom levels. Check final page coordinates and snapping toggle. | [P](TEST_RESULTS.md) |
+| A13 | Selection, guides and snapping | Multi-select across overlaps and snap to guides at different zoom levels. Check final page coordinates and snapping toggle. | [P](VECTORS.md#select-several-paths-and-snap-to-guides) |
 | A14 | Preserve structure and appearance | Inspect text, vectors, layers, form appearances, metadata and links outside edits. Block silent rasterisation. Preview unavoidable layout or font changes before export. | [P](TEST_RESULTS.md) |
 | A15 | Storage-backed undo and redo | Run a long mixed edit series beyond memory capacity. Undo to baseline, redo to final, branch after undo and verify dirty markers and bounded memory. [Edit history](RECOVERY.md#edit-history) supports single-replay jumps. Large replacement images and [OCR pages](RECOVERY.md#ocr-history-storage) use [protected disk storage](RECOVERY.md#replacement-image-storage). Mixed edits beyond memory capacity remain open. | [P](TEST_RESULTS.md) |
 | A16 | Autosave, versions and recovery | Terminate during an edit, journal update and save. Restore last consistent work, compare versions and test discard, changed sources and cleanup. [Named versions](RECOVERY.md#saved-versions) preserve selected steps across sessions. [Edit history](RECOVERY.md#edit-history) retains the active branch. [Version comparison](COMPARE.md#compare-a-saved-version) checks visible differences. [Delayed checkpoints](RECOVERY.md) have cancellation and restart coverage. Power-loss tests remain open. | [P](TEST_RESULTS.md) |
@@ -80,7 +80,7 @@ Directions below are proposed acceptance work. **Both** means PDF to format and 
 | C01 | Word DOCX · both | Check paragraph editing, lists, page breaks, heading hierarchy and floating images. | [P](WORD.md) |
 | C02 | Excel XLSX · both | Check sheet and range order, merged cells, dates, numeric values, table boundaries and pagination. | [P](TABLES.md) |
 | C03 | PowerPoint PPTX · both | Check slide sizes, page order, editable text, positioning and vector graphics. | [P](POWERPOINT.md) |
-| C04 | OpenDocument ODT, ODS and ODP · both | Test each type in LibreOffice against its equivalent word, spreadsheet or slide checks. [ODS](ODS.md) has a Calc round trip. [ODT](ODT.md) has a Writer round trip. [ODP](ODP.md) has an Impress round trip, nested group checks and an independent title slide import. All three formats passed portable and installed round trips on a6a17bb. Complex layouts remain open. | [P](ODP.md) |
+| C04 | OpenDocument ODT, ODS and ODP · both | Test each type in LibreOffice against its equivalent word, spreadsheet or slide checks. [ODS](ODS.md) has a Calc round trip. [ODT](ODT.md) has a Writer round trip. [ODP](ODP.md) has an Impress round trip, nested group checks and an independent title slide import. Complex layouts remain open. | [P](ODP.md) |
 | C05 | HTML · both | Verify relative links, local images, tables, Unicode and print layout offline with active content disabled. [Static HTML](HTML.md) preserves relative link labels and embedded pictures. Both portable and installed a85c1cb passed a synthetic round trip. Navigation targets and adjacent image files are unsupported. | [P](TEST_RESULTS.md) |
 | C06 | Markdown · both | Inspect headings, lists, emphasis, links, tables, escaped punctuation and code blocks. [Source conversion](CREATE_CHOICE.md#from-markdown) works in both directions for a subset. Portable and installed Editor round trips passed on the development PC. Complex layouts and other dialects remain open. | [P](TEST_RESULTS.md) |
 | C07 | Plain text · both | Round-trip Unicode and line breaks. Check page separators, reading order and no invented text on scans. Source supports [UTF-8 text creation](CREATE_CHOICE.md#from-text), normalized re-export and explicit blank pages. Packaged creation passed on the development host. Broader writing systems remain open. | [P](TEST_RESULTS.md) |
@@ -128,8 +128,8 @@ Directions below are proposed acceptance work. **Both** means PDF to format and 
 |---|---|---|---|
 | F01 | Create and detect fields | Identify fields on a scan and create named widgets. Measure detection errors, tab sequence and labels. | [P](FORMS.md) |
 | F02 | Interactive form filling | Test text boxes, checkboxes, exclusive radio choices and dropdowns. Compare stored values, widget states and printed appearances after independent reopen. | [P](FORMS.md#single-line-text) |
-| F03 | Calculation, validation and interchange | Check safe totals, invalid input, data import and export with Unicode, duplicate names and malformed records. | U |
-| F04 | Electronic signature | Place and resize a visual signature. Verify saved appearance and clear distinction from certificate authentication. | U |
+| F03 | Calculation, validation and interchange | Check safe totals, invalid input, data import and export with Unicode, duplicate names and malformed records. | [P](FORMS.md#reuse-form-values) |
+| F04 | Electronic signature | Place and resize a visual signature. Verify saved appearance and clear distinction from certificate authentication. | [P](VISUAL_SIGNATURE.md) |
 | F05 | Certificate signing | Use a maintained standards library and test credentials. Verify single and multiple signatures, timestamp availability and signed byte ranges in an independent validator. | U |
 | F06 | Integrity and trust reports | Exercise valid, modified, untrusted, expired and unavailable verification cases. Distinguish integrity, trust and missing information. Warn before changing signed content and allow cancellation. | U |
 
@@ -148,8 +148,8 @@ Directions below are proposed acceptance work. **Both** means PDF to format and 
 
 | ID | Scope | Acceptance check | State |
 |---|---|---|---|
-| H01 | Calibration and measurements | Calibrate from a known segment. Test distance, area and perimeter with multiple drawing scales, viewports, unit conversion, rotation and zoom. | U |
-| H02 | Engineering markup | Place scaled symbols and dimensions, reopen and verify scale, coordinates, labels and print appearance. | U |
+| H01 | Calibration and measurements | Calibrate from a known segment. Test distance, area and perimeter with multiple drawing scales, viewports, unit conversion, rotation and zoom. | [P](MEASUREMENTS.md) |
+| H02 | Engineering markup | Place scaled symbols and dimensions, reopen and verify scale, coordinates, labels and print appearance. | [P](MEASUREMENTS.md#add-a-dimension) |
 | H03 | Overlays and revisions | Register shifted plans, compare changes with known revisions and measure missed changes and alignment error. | U |
 | H04 | Colour, preflight and print production | Use known colour profiles, CMYK images, transparency and missing fonts. Verify proof output, separations and reported preflight errors. | [P](PRINT_PREVIEW.md#preventing-nonprinting-ink-from-becoming-permanent) |
 | H05 | PDF/A validation | List supported versions and levels. Compare known conforming and nonconforming cases against an independent validator. Report unavailable checks. | U |

@@ -45,6 +45,7 @@ class State:
     size: float = 0
     spacing: float = 0
     word_spacing: float = 0
+    rise: float = 0
     stretch: float = 100
     transformed: bool = False
     clipped: bool = False
@@ -62,6 +63,7 @@ class Operand:
     array: bool
     data: bytes
     offset: int
+    pairs: tuple = ()
 
 
 def _string(doc, raw):
@@ -127,6 +129,10 @@ def _state(state, name, args, stack):
         state = replace(state, name=alias.decode("ascii"), size=_number(args[1]))
     elif name == b"gs":
         state = replace(state, extended=True)
+    elif name == b"Ts":
+        if len(args) != 1:
+            raise ValueError("Unexpected text rise.")
+        state = replace(state, rise=_number(args[0]))
     elif name in (b"Tz", b"Tc", b"Tw") and len(args) == 1:
         key = {b"Tz": "stretch", b"Tc": "spacing", b"Tw": "word_spacing"}[name]
         state = replace(state, **{key: _number(args[0])})
@@ -144,6 +150,37 @@ def _state(state, name, args, stack):
     elif name in (b"BI", b"'", b'"'):
         raise ValueError("Inline images or complex text operations prevent isolating this word.")
     return state
+
+
+def _join_pairs(raw, fragments, first, last, offset, cancel):
+    """Join only the selected portion of one TJ array with small numeric gaps."""
+    start = None
+    pairs = []
+    for i, (data, begin, stop) in enumerate(fragments):
+        guard(cancel)
+        if offset <= first < offset + len(data):
+            start = i
+        elif start is not None:
+            gap = raw[fragments[i - 1][2] : begin].strip()
+            if (
+                not data
+                or len(gap) > 32
+                or not re.fullmatch(rb"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", gap)
+            ):
+                return fragments, ()
+            delta = -_number(gap)
+            if not 0 < abs(delta) <= 60:
+                return fragments, ()
+            pairs.append((offset - first, delta))
+        offset += len(data)
+        if start is not None and last <= offset:
+            if start == i:
+                break
+            joined = b"".join(item[0] for item in fragments[start : i + 1])
+            return fragments[:start] + [(joined, fragments[start][1], stop)] + fragments[
+                i + 1 :
+            ], tuple(pairs)
+    return fragments, ()
 
 
 def locate_many(page, ranges, glyph_count, cancel):
@@ -191,8 +228,13 @@ def locate_many(page, ranges, glyph_count, cancel):
                     raise ValueError("This page needs multi-byte or nonstandard font handling.")
                 if token == b"Tj" and len(strings) != 1:
                     raise ValueError("Cannot resolve the PDF text operands.")
-                for value, begin, stop in strings:
-                    data = _string(doc, value)
+                fragments = ((_string(doc, value), begin, stop) for value, begin, stop in strings)
+                pairs = ()
+                if token == b"TJ" and len(ranges) == 1 and not chosen and len(strings) > 1:
+                    fragments, pairs = _join_pairs(
+                        raw, list(fragments), first, last, offset, cancel
+                    )
+                for data, begin, stop in fragments:
                     if len(chosen) < len(ranges) and offset <= first and last <= offset + len(data):
                         if b"BDC" in marked:
                             raise ValueError(
@@ -208,6 +250,7 @@ def locate_many(page, ranges, glyph_count, cancel):
                                 token == b"TJ",
                                 data,
                                 offset,
+                                pairs,
                             )
                         )
                         if len(chosen) < len(ranges):
@@ -290,7 +333,7 @@ def base(face):
     return Mapping(face, codes, widths, False, False)
 
 
-def mapping(page, operand, font, face):
+def mapping(page, used_codes, font, face):
     """Resolve the named resource itself, including the actual encoding."""
     doc = page.parent
     xref, _, subtype, basefont, name, encoding, _ = font
@@ -353,7 +396,7 @@ def mapping(page, operand, font, face):
             expected = m.ll_fz_encode_character(fd.font, unicode)
             if expected and expected != glyph:
                 continue
-            if not expected and (code not in operand.data or 32 <= unicode < 127):
+            if not expected and (code not in used_codes or 32 <= unicode < 127):
                 continue
             if not 0 <= code - first < length:
                 continue

@@ -94,7 +94,7 @@ class Links(FocusDialog):
         rows.setFocus()
 
 
-def request(window, point):
+def request(window, point, release=None):
     def identity():
         return window.open_generation, window.path, window.state["revision"], window.index
 
@@ -137,8 +137,9 @@ def request(window, point):
             window.notify("The links on this page could not be read safely.")
             return
         if point is not None:
-            x, y = point
-            items = [r for r in items if r[0] <= x < r[2] and r[1] <= y < r[3]]
+            # Even a short click can cross the boundary of a small word link.
+            for x, y in (point, release or point):
+                items = [r for r in items if r[0] <= x < r[2] and r[1] <= y < r[3]]
             if len(items) == 1 and not data.get("truncated"):
                 follow(items[0][4])
                 return

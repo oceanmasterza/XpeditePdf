@@ -35,6 +35,52 @@ def journal(source):
     return Journal(source, identity(source))
 
 
+@pytest.mark.parametrize("streamed", [False, True])
+def test_cancel_during_large_checkpoint_preserves_previous_file(tmp_path, monkeypatch, streamed):
+    target = tmp_path / "checkpoint"
+    target.write_bytes(b"previous")
+    signal = Event()
+    original = recovery.tempfile.NamedTemporaryFile
+    writes = []
+
+    def interrupting_file(**kwargs):
+        staged = original(**kwargs)
+        write = staged.write
+
+        def interrupt(block):
+            size = write(block)
+            writes.append(size)
+            signal.set()
+            return size
+
+        staged.write = interrupt
+        return staged
+
+    monkeypatch.setattr(recovery.tempfile, "NamedTemporaryFile", interrupting_file)
+    data = bytes(3 * 1024 * 1024 + 17)
+    with pytest.raises(InterruptedError):
+        recovery._atomic_write(target, iter([data]) if streamed else data, signal)
+    assert writes == [1024 * 1024]
+    assert target.read_bytes() == b"previous"
+    assert not list(tmp_path.glob(".checkpoint-*"))
+
+
+@pytest.mark.parametrize("decode", [True, False])
+def test_cancel_during_history_validation(decode):
+    signal = Event()
+
+    class History(list):
+        def __iter__(self):
+            for index, op in enumerate(super().__iter__()):
+                if index == 100:
+                    signal.set()
+                assert index <= 256
+                yield op
+
+    with pytest.raises(InterruptedError):
+        recovery._ops(History(ROTATE * 600), decode=decode, cancel=signal)
+
+
 def test_checkpoint_digest_matches_legacy_json_and_can_be_cancelled():
     import hashlib
 
@@ -533,3 +579,83 @@ def test_fallback_replaces_closed_file(source, profile, monkeypatch):
         assert reader.claim(item["id"]) == EXTRA
         reader.clear()
     assert not list(profile.iterdir())
+
+
+def test_manifest_legacy_envelope_and_digest():
+    import hashlib
+
+    records = [
+        {"word": 'a"b\\c', "page": i, "values": [True, None, -0.0, {"z": "水", "a": "é"}]}
+        for i in range(601)
+    ]
+    metadata = {"format": 3, "source": "a}b", "images": [[100, "a", "b"]]}
+    expected = hashlib.sha256()
+    for record in records:
+        expected.update(
+            json.dumps(record, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
+            + b"\n"
+        )
+    raw = recovery._manifest(metadata, records, Event())
+    assert json.loads(raw) == dict(metadata, past=records, history_sha256=expected.hexdigest())
+    assert json.loads(recovery._manifest({}, [], None))["past"] == []
+    with pytest.raises(ValueError):
+        recovery._manifest(metadata, [{"n": float("nan")}], None)
+
+
+def test_manifest_cancellation_between_records():
+    signal = Event()
+
+    def records():
+        for i in range(5000):
+            assert i <= 256
+            if i == 32:
+                signal.set()
+            yield {"page": i}
+
+    with pytest.raises(InterruptedError):
+        recovery._manifest({"format": 1}, records(), signal)
+
+
+@pytest.mark.parametrize("length", [123, 3 * 1024 * 1024])
+def test_cancel_before_manifest_decryption(monkeypatch, length):
+    from io import BytesIO
+
+    signal = Event()
+
+    class SlowRead(BytesIO):
+        def read(self, n):
+            assert n <= 1024 * 1024
+            signal.set()
+            return super().read(n)
+
+    stream = SlowRead(bytes(length))
+    monkeypatch.setattr(recovery, "_dpapi", lambda *a, **kw: pytest.fail("Unexpected decryption"))
+    with pytest.raises(InterruptedError):
+        recovery._read_manifest(stream, length, signal)
+    assert stream.tell() == min(length, 1024 * 1024)
+    with pytest.raises(ValueError, match="Incomplete"):
+        recovery._read_manifest(BytesIO(b"x"), 2, None)
+
+
+def test_cancel_after_buffer_flush_skips_disk_sync(tmp_path, monkeypatch):
+    target = tmp_path / "previous"
+    target.write_bytes(b"good")
+    signal = Event()
+    original = recovery.tempfile.NamedTemporaryFile
+
+    def hold(**kwargs):
+        staged = original(**kwargs)
+        flush = staged.flush
+
+        def interrupt():
+            flush()
+            signal.set()
+
+        staged.flush = interrupt
+        return staged
+
+    monkeypatch.setattr(recovery.tempfile, "NamedTemporaryFile", hold)
+    monkeypatch.setattr(recovery.os, "fsync", lambda fd: pytest.fail("Unexpected disk sync"))
+    with pytest.raises(InterruptedError):
+        recovery._atomic_write(target, b"next", signal)
+    assert target.read_bytes() == b"good" and not list(tmp_path.glob(".checkpoint-*"))

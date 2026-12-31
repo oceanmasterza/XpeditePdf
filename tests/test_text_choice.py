@@ -574,3 +574,72 @@ def test_editor_spacing_only_keyboard_rotated_undo_redo_and_pdfium(tmp_path, app
     assert differences == pytest.approx(
         [0] * 6 + [-0.375, -0.75, -1.125, -1.5] + [0] * 4, abs=0.001
     )
+
+
+def test_multiple_kerning_pairs_preview_and_clear(host):
+    dialog = choose(host)
+    assert not dialog.pair_gap.isEnabled()
+    dialog.field.setCursorPosition(1)
+    assert dialog.pair_gap.isEnabled() and "G | r" in dialog.pair_name.text()
+    dialog.pair_gap.setFocus()
+    dialog.pair_gap.selectAll()
+    QTest.keyClicks(dialog.pair_gap, "-0.5")
+    assert dialog.pair_gap.text() == "-0.5"
+    dialog.field.setSelection(2, 2)
+    assert "e | e" in dialog.pair_name.text()
+    dialog.pair_gap.setText("0,25")
+    pairs = [[1, -0.5], [3, 0.25]]
+    dialog.preview.click()
+    assert host.calls[-1][1]["kerning"] == pairs and not dialog.pair_gap.isEnabled()
+    host.answer(preview(kerning=[[1, -0.5]]))
+    assert not dialog.go.isEnabled()
+    dialog.preview.click()
+    host.answer(preview(kerning=pairs))
+    assert dialog.go.isEnabled() and "2 kerned" in dialog.fit.text()
+    dialog.field.setCursorPosition(1)
+    assert dialog.pair_gap.text() == "-0.5"
+    dialog.pair_gap.setText("0.99")
+    assert not dialog.go.isEnabled() and not dialog.preview.isEnabled()
+    dialog.clear_pairs.click()
+    assert not dialog.pairs and not dialog.preview.isEnabled()
+    dialog.pair_gap.setText("-0.5")
+    dialog.field.setText("Green tea")
+    assert not dialog.pairs
+    dialog.reject()
+
+
+def test_editor_kerning_through_worker(tmp_path, app, editor):
+    from tests.test_tracking_reference import notice, verify
+
+    source, saved = tmp_path / "permit.pdf", tmp_path / "result.pdf"
+    original, _ = notice("Helvetica", 0, 0)
+    source.write_bytes(original)
+    editor.open_file(source)
+    wait(lambda: editor.ready)
+    editor.canvas.selected = [editor.canvas.data["words"][1]]
+    editor.canvas.selection.emit()
+    editor.replace.click()
+    wait(lambda: isinstance(app.activeModalWidget(), TextChoice))
+    dialog = app.activeModalWidget()
+    dialog.field.setCursorPosition(1)
+    dialog.pair_gap.setText("-0.5")
+    dialog.field.setCursorPosition(4)
+    dialog.pair_gap.setText("0.5")
+    dialog.preview.click()
+    wait(lambda: not editor.busy)
+    assert dialog.go.isEnabled(), dialog.status.text()
+    dialog.go.click()
+    wait(lambda: editor.ready and editor.state["revision"] == 1)
+    editor.replace.click()
+    wait(lambda: isinstance(app.activeModalWidget(), TextChoice))
+    dialog = app.activeModalWidget()
+    assert dialog.kerning() == [[1, -0.5], [4, 0.5]] and not dialog.preview.isEnabled()
+    dialog.clear_pairs.click()
+    dialog.preview.click()
+    wait(lambda: not editor.busy)
+    assert dialog.go.isEnabled(), dialog.status.text()
+    dialog.go.click()
+    wait(lambda: editor.ready and editor.state["revision"] == 2)
+    editor.save(saved)
+    wait(lambda: not editor.busy and saved.exists())
+    verify(original, saved.read_bytes())

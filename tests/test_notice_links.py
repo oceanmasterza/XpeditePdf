@@ -1,11 +1,41 @@
 """Check the links users see after unpacking a standalone application."""
 
 import re
+from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
 import pytest
 
 from tools import owner_guide
+
+
+def test_offline_help_navigation():
+    targets = set()
+    links = set()
+    policies = []
+
+    class Guide(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            fields = dict(attrs)
+            if "id" in fields:
+                target = fields["id"]
+                assert target and target not in targets
+                targets.add(target)
+            if tag == "a":
+                href = fields["href"]
+                assert href.startswith("#"), href
+                links.add(href[1:])
+            if tag == "meta" and fields.get("http-equiv") == "Content-Security-Policy":
+                policies.append(fields["content"])
+            assert tag not in {"script", "iframe", "link", "object", "embed"}
+            assert "src" not in fields and "srcset" not in fields
+
+    parser = Guide()
+    parser.feed((owner_guide.ROOT / "docs/HELP.html").read_text(encoding="utf8"))
+    parser.close()
+    assert policies == ["default-src 'none'; style-src 'unsafe-inline'"]
+    assert {"top", "setup", "read", "edit", "scan", "pages", "recover", "keys"} <= links
+    assert links <= targets
 
 
 def test_standalone_notices(tmp_path):

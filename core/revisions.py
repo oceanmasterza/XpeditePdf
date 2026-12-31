@@ -19,7 +19,12 @@ _NAMES = {
     "append": "Append PDF",
     "insert_pdf": "Insert pages",
     "image": "Replace image",
+    "table_row": "Edit table row",
+    "edit_link": "Edit page link",
+    "image_paint": "Change image opacity or blend mode",
     "crop_image": "Crop image",
+    "visibility": "Change layer visibility",
+    "vector": "Edit vector path",
     "crop_page": "Crop page",
     "resize_page": "Resize page",
     "deskew": "Straighten scan",
@@ -37,7 +42,11 @@ def _describe(op):
     title = _NAMES.get(kind, "Change")
     page = op["page"] + 1
     location = str(page)
-    if kind == "number_pages":
+    if kind == "background":
+        title = "Remove background" if op["remove"] else "Set background"
+        first, last = op["first"] + 1, op["last"]
+        location = str(first) if first == last else f"{first}-{last}"
+    elif kind == "number_pages":
         first, last = op["first"] + 1, op["last"]
         location = str(first) if first == last else f"{first}-{last}"
         if "watermark" in op:

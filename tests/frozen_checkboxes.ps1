@@ -5,11 +5,19 @@ param([Parameter(Mandatory)][int]$TestProcessId,
       [switch]$Radio,
       [switch]$Dropdown,
       [switch]$Text,
-      [switch]$Handoff)
+      [switch]$Handoff,
+      [switch]$Exchange,
+      [switch]$Editor)
 $ErrorActionPreference = 'Stop'
 if ($Dropdown -and -not $Radio) { throw 'Dropdown check requires the radio fixture' }
 if ($Text -and -not $Dropdown) { throw 'Text check requires the radio and dropdown fixture' }
 if ($Handoff -and -not $Text) { throw 'Handoff needs the full form fixture' }
+if ($Exchange -and (!$Handoff -or $env:ASTRA_CHECK_DESKTOP -notmatch '^AstraCheck[0-9a-f]{32}$')) {
+    throw 'JSON requires private handoff'
+}
+if ($Editor -and !$Exchange) { throw 'Editor launch needs JSON review' }
+$launcher = if ($Editor) { 'Editor' } else { 'Reader' }
+$other = if ($Editor) { 'Reader' } else { 'Editor' }
 $folder = (Get-Location).ProviderPath
 $run = Split-Path -Parent $folder
 $base = Join-Path (Split-Path -Parent $PSScriptRoot) 'build\checkboxes-ui'
@@ -19,12 +27,12 @@ $copy = Join-Path $folder $outputName
 if ($folder -ne $env:LOCALAPPDATA -or $folder -ne $env:TEMP -or
     [IO.Path]::GetFileName($folder) -cne 'profile' -or
     (Split-Path -Parent $run) -ne $base -or (Split-Path -Leaf $run) -notmatch '^run-[a-z0-9_]{8}$' -or
-    [IO.Path]::GetFileName($Executable) -cne 'Reader.exe' -or
+    [IO.Path]::GetFileName($Executable) -cne "$launcher.exe" -or
     -not [IO.File]::Exists((Join-Path $folder $Fixture)) -or (Test-Path -LiteralPath $copy)) {
     throw 'Unexpected checkbox profile, Reader or fixture'
 }
 . (Join-Path $PSScriptRoot 'frozen_edit_helpers.ps1')
-$title = "$Fixture $([char]0x2014) XpeditePdf Reader"
+$title = "$Fixture $([char]0x2014) XpeditePdf $launcher"
 
 # Only the two owned dialog handles receive messages. Never send global input.
 # Windows may omit the native filename and Save controls from the UIA subtree.
@@ -69,6 +77,29 @@ public static class CheckboxDialogs {
         if(!PostMessage(dialog,256,(IntPtr)9,(IntPtr)0xF0001) ||
            !PostMessage(dialog,257,(IntPtr)9,(IntPtr)unchecked((int)0xc00F0001)))
             throw new Exception("Could not move focus to the choice");
+    }
+    public static bool Data(IntPtr dialog,int pid,string path,bool exporting) {
+        string leaf=System.IO.Path.GetFileName(path);
+        if(leaf!="Original.json" && leaf!="Changed.json") throw new Exception("Wrong JSON fixture");
+        string caption=exporting ? "Export form data" : "Import form data";
+        if(!Owned(dialog,pid,"#32770") || Read(dialog)!=caption) return false;
+        IntPtr input=IntPtr.Zero,button=IntPtr.Zero;
+        int fields=0,buttons=0;
+        EnumChildWindows(dialog,delegate(IntPtr h,IntPtr arg) {
+            if(Owned(h,pid,"Edit")) {
+                string value=Read(h);
+                if(exporting ? (value=="Form values" || value=="Form values.json") :
+                   (value=="" && GetDlgCtrlID(h)==1148)) { input=h; fields++; }
+            }
+            if(Owned(h,pid,"Button") && GetDlgCtrlID(h)==1) { button=h; buttons++; }
+            return true;
+        },IntPtr.Zero);
+        if(fields!=1 || buttons!=1) return false;
+        SendMessage(input,12,IntPtr.Zero,new StringBuilder(path));
+        if(Read(input)!=path || System.IO.File.Exists(path)==exporting || System.IO.Directory.Exists(path)
+           || !Owned(button,pid,"Button") || !PostMessage(button,245,IntPtr.Zero,IntPtr.Zero))
+            throw new Exception("Cannot confirm private JSON path");
+        return true;
     }
     public static bool Save(IntPtr dialog,int pid,string path,bool radio) {
         string caption=radio ? "Save form copy" : "Save checked copy";
@@ -121,7 +152,8 @@ function Wait-CheckboxDialog([string]$Caption) {
 }
 
 function Confirm-CheckboxRows($Table, [string]$First, [string]$Desk = 'West landing',
-                              [string]$Equipment = 'Survey tripod', [string]$Borrower = 'Sam Rivera') {
+                              [string]$Equipment = 'Survey tripod', [string]$Borrower = 'Sam Rivera',
+                              [switch]$RowsOnly) {
     $grid = $Table.GetCurrentPattern([System.Windows.Automation.GridPattern]::Pattern)
     if ($grid.Current.RowCount -ne $rowCount -or $grid.Current.ColumnCount -ne 4) {
         throw 'Unexpected review columns or box count'
@@ -144,7 +176,7 @@ function Confirm-CheckboxRows($Table, [string]$First, [string]$Desk = 'West land
         }
         if (($cells -join '|') -cne $expected[$row]) { throw "Incorrect checkbox row $row" }
     }
-    if ($Desk -eq 'Main workshop') { return }  # Combo replaces the checkbox on this row.
+    if ($RowsOnly -or $Desk -eq 'Main workshop') { return }  # Selection may be a text or combo row.
     $control = Wait-SuiteElement 'Checked in new copy'
     $state = $control.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
     $wanted = if ($First -eq 'Checked') {
@@ -157,6 +189,22 @@ function Confirm-CheckboxRows($Table, [string]$First, [string]$Desk = 'West land
     }
 }
 
+function Set-ReviewTableFocus($Table) {
+    if ($target.HasExited -or $Table.Current.ProcessId -ne $TestProcessId) {
+        throw 'Lost the owned review table'
+    }
+    $Table.SetFocus()
+    $focused = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::HasKeyboardFocusProperty, $true)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $Table.Current.HasKeyboardFocus -and $null -eq $Table.FindFirst($descendants, $focused)) {
+        if ($target.HasExited -or $timer.ElapsedMilliseconds -ge 4000) {
+            throw 'Review table did not receive keyboard focus'
+        }
+        Start-Sleep -Milliseconds 50
+    }
+}
+
 function Select-ReviewChoice($Dialog, $Table, [int]$Steps, [string]$Before, [string]$After, [int]$Changed) {
     # The visible label and the combo share their accessible name.
     $name = [System.Windows.Automation.PropertyCondition]::new(
@@ -165,7 +213,7 @@ function Select-ReviewChoice($Dialog, $Table, [int]$Steps, [string]$Before, [str
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
         [System.Windows.Automation.ControlType]::ComboBox)
     $filter = [System.Windows.Automation.AndCondition]::new($name, $kind)
-    $Table.SetFocus()
+    Set-ReviewTableFocus $Table
     foreach ($step in 1..$Steps) {
         if ($target.HasExited) { throw 'Reader exited before row selection' }
         [CheckboxDialogs]::Press($Dialog.Current.NativeWindowHandle, $TestProcessId, $true, $true, $Text.IsPresent)
@@ -205,7 +253,7 @@ function Select-ReviewChoice($Dialog, $Table, [int]$Steps, [string]$Before, [str
 }
 
 function Set-ReviewBorrower($Dialog, $Table) {
-    $Table.SetFocus()
+    Set-ReviewTableFocus $Table
     if ($target.HasExited) { throw 'Reader exited before text entry' }
     [CheckboxDialogs]::Press($Dialog.Current.NativeWindowHandle, $TestProcessId, $true, $true, $true)
     $entry = Wait-SuiteElement 'Text in new copy' -Edit
@@ -223,6 +271,46 @@ function Set-ReviewBorrower($Dialog, $Table) {
     if ($value.Current.Value -cne 'Morgan Lee') { throw 'Unexpected new text draft' }
 }
 
+. "$PSScriptRoot\frozen_pages_helpers.ps1"
+function Invoke-FormData([string]$File, [bool]$Exporting) {
+    $path = Join-Path $folder $File
+    if ($Exporting) {
+        Invoke-SuiteMenu "Export values to JSON$([char]0x2026)" 'Form data'
+        $null = Wait-SuiteElement 'Export form data?'
+        Invoke-SuiteButton 'Yes'
+        $picker = Wait-CheckboxDialog 'Export form data'
+    } else {
+        Invoke-SuiteMenu "Import values from JSON$([char]0x2026)" 'Form data'
+        $picker = Wait-CheckboxDialog 'Import form data'
+    }
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while (-not [CheckboxDialogs]::Data($picker.Current.NativeWindowHandle,$TestProcessId,$path,$Exporting)) {
+        if ($target.HasExited -or $timer.ElapsedMilliseconds -gt 8000) { throw 'Lost JSON picker' }
+        Start-Sleep -Milliseconds 80
+    }
+    if ($Exporting) {
+        $timer.Restart()
+        while (![IO.File]::Exists($path)) {
+            if ($target.HasExited -or $timer.ElapsedMilliseconds -gt 8000) { throw 'No JSON file' }
+            Start-Sleep -Milliseconds 80
+        }
+        $null = Wait-SuiteElement 'Form data'
+        Write-Output "Verified publication of $File"
+    } else {
+        $null = Wait-SuiteElement 'Replace draft values?'
+        Invoke-SuiteButton 'Yes'
+        # The caller verifies the new count and all reviewed cells.
+    }
+}
+function Confirm-FormExchange {
+    Invoke-FormData 'Original.json' $false
+    $null = Wait-SuiteElement '0 of 6 changed'
+    Confirm-CheckboxRows $table 'Checked' 'West landing' 'Survey tripod' 'Sam Rivera' -RowsOnly
+    Invoke-FormData 'Changed.json' $false
+    $null = Wait-SuiteElement '4 of 6 changed'
+    Confirm-CheckboxRows $table 'Empty' 'Main workshop' 'Range pole' 'Morgan Lee'
+    Write-Output 'Verified JSON round trip'
+}
 $rowCount = if ($Text) { 6 } elseif ($Dropdown) { 5 } elseif ($Radio) { 4 } else { 3 }
 $locations = if ($Radio) { '8 locations' } else { '6 locations' }
 $caption = if ($Text) { 'Review form fields' } elseif ($Radio) { 'Review form choices' } else { 'Review checkboxes' }
@@ -266,7 +354,8 @@ $table = Wait-SuiteElement $tableName
 $review = Get-FormDialogWindow $table $caption
 $null = Wait-SuiteElement "0 of $rowCount changed"
 Confirm-CheckboxRows $table 'Checked'
-$table.SetFocus()
+if ($Exchange) { Invoke-FormData 'Original.json' $true }
+Set-ReviewTableFocus $table
 if ($target.HasExited) { throw 'Reader exited before toggle' }
 [CheckboxDialogs]::Press($review.Current.NativeWindowHandle, $TestProcessId, $Radio.IsPresent, $false, $Text.IsPresent)
 $null = Wait-SuiteElement "1 of $rowCount changed"
@@ -285,10 +374,11 @@ if ($Text) {
     Confirm-CheckboxRows $table 'Empty' 'Main workshop' 'Range pole' 'Morgan Lee'
 }
 if ($Handoff) {
-    $editorTitle = "* $Fixture $([char]0x2014) XpeditePdf Editor"
-    $readerTitle = "* $title"
-    Invoke-SuiteButton 'Edit in Editor'
-    $null = Wait-SuiteElement $editorTitle
+    if ($Exchange) { Invoke-FormData 'Changed.json' $true; Confirm-FormExchange }
+    $otherTitle = "* $Fixture $([char]0x2014) XpeditePdf $other"
+    $returnTitle = "* $title"
+    if ($Editor) { Invoke-SuiteButton 'Read in Reader' } else { Invoke-SuiteButton 'Edit in Editor' }
+    $null = Wait-SuiteElement $otherTitle
     $null = Wait-SuiteElement 'Unsaved form changes'
     $null = Wait-SuiteElement 'Resume form'
     Confirm-SuitePage '1'
@@ -309,7 +399,7 @@ if ($Handoff) {
             Start-Sleep -Milliseconds 50
         }
         $null = Wait-SuiteElement 'Resume form'
-        $null = Wait-SuiteElement $editorTitle
+        $null = Wait-SuiteElement $otherTitle
         $null = Wait-SuiteElement 'Unsaved form changes'
         Confirm-SuitePage '1'
         if (-not [IO.File]::Exists($settings)) { throw 'No saved toolbar layout' }
@@ -323,8 +413,9 @@ if ($Handoff) {
     $null = Get-FormDialogWindow $table $caption
     $null = Wait-SuiteElement "4 of $rowCount changed"
     Confirm-CheckboxRows $table 'Empty' 'Main workshop' 'Range pole' 'Morgan Lee'
-    Invoke-SuiteButton 'Read in Reader'
-    $null = Wait-SuiteElement $readerTitle
+    if ($Exchange) { Confirm-FormExchange }
+    if ($Editor) { Invoke-SuiteButton 'Edit in Editor' } else { Invoke-SuiteButton 'Read in Reader' }
+    $null = Wait-SuiteElement $returnTitle
     $null = Wait-SuiteElement 'Unsaved form changes'
     Confirm-SuitePage '2'
     Invoke-SuiteButton 'Previous page   PgUp'
@@ -355,7 +446,6 @@ $recovery = Join-Path $folder 'PDFToRuleThemAll\Recovery'
 if ([IO.Directory]::Exists($recovery) -and [IO.Directory]::GetFileSystemEntries($recovery).Length) {
     throw 'Checkbox export created a journal or lease'
 }
-. "$PSScriptRoot\frozen_pages_helpers.ps1"
 $watch.Restart()
 do {
     if ($target.HasExited) { throw 'Unexpected Reader exit before close' }

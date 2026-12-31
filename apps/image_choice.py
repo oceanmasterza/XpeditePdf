@@ -212,7 +212,7 @@ class ImageChoice(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 18, 22, 18)
         layout.setSpacing(12)
-        heading = QLabel(f"Crop or replace an image on page {window.index + 1:,}")
+        heading = QLabel(f"Edit an image on page {window.index + 1:,}")
         heading.setObjectName("dialogHeading")
         layout.addWidget(heading)
         instructions = QLabel("Select a box on the page or use the arrow keys in the list.")
@@ -278,9 +278,12 @@ class ImageChoice(QDialog):
         hint.setObjectName("subtitle")
         layout.addWidget(hint)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.paint = buttons.addButton("Opacity and blend…", QDialogButtonBox.ButtonRole.ActionRole)
+        self.paint.setAutoDefault(False)
+        self.paint.clicked.connect(lambda: self.open_crop(paint=True))
         self.crop = buttons.addButton("Crop image…", QDialogButtonBox.ButtonRole.ActionRole)
         self.crop.setAutoDefault(False)
-        self.crop.clicked.connect(self.open_crop)
+        self.crop.clicked.connect(lambda: self.open_crop())
         self.go = buttons.addButton("Choose replacement…", QDialogButtonBox.ButtonRole.AcceptRole)
         self.go.setObjectName("primary")
         self.go.setDefault(True)
@@ -325,6 +328,7 @@ class ImageChoice(QDialog):
             self.explanation.setText("Select an image placement.")
             self.go.setEnabled(False)
             self.crop.setEnabled(False)
+            self.paint.setEnabled(False)
             self.preview.update()
             return
         row = self.preview.rows[self.preview.current]
@@ -344,6 +348,7 @@ class ImageChoice(QDialog):
             and (self.preview.every or (self.single.isChecked() and row.occurrence is not None))
         )
         self.crop.setEnabled(self.go.isEnabled() and not self.preview.every)
+        self.paint.setEnabled(self.crop.isEnabled())
         self.preview.update()
 
     def matches_selection(self):
@@ -351,7 +356,7 @@ class ImageChoice(QDialog):
             self.preview.current >= 0 and selected_index(self.table).row() == self.preview.current
         )
 
-    def open_crop(self):
+    def open_crop(self, *, paint=False):
         if (
             not self.isVisible()
             or not self.crop.isEnabled()
@@ -366,7 +371,12 @@ class ImageChoice(QDialog):
             return
         parent = self.parentWidget()
         super().accept()
-        show_crop(parent, row)
+        if paint:
+            from .image_paint import ImagePaintDialog
+
+            ImagePaintDialog(parent, row).open()
+        else:
+            show_crop(parent, row)
 
     def current(self):
         win = self.parentWidget()
@@ -445,5 +455,5 @@ def show(window, images):
         return None
     dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     dialog.open()
-    window.notify("Choose an image to replace.")
+    window.notify("Choose an image to edit.")
     return dialog

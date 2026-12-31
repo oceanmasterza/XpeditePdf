@@ -3,7 +3,7 @@ param([Parameter(Mandatory)][int]$TestProcessId,
       [Parameter(Mandatory)][long]$StartMillis,
       [Parameter(Mandatory)][string]$Executable,
       [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$SourceDigest,
-      [Parameter(Mandatory)][ValidateSet('rotate','undo')][string]$Phase,
+      [Parameter(Mandatory)][ValidateSet('rotate','undo','follow')][string]$Phase,
       [long]$PreviousWindow=0,
       [switch]$PageLinks)
 $ErrorActionPreference = 'Stop'
@@ -36,15 +36,24 @@ $editorTitle = "$Fixture $([char]0x2014) XpeditePdf Editor"
 $caption = 'Command palette'
 $invoke = [System.Windows.Automation.InvokePattern]::Pattern
 
+function Get-CommandWindow([string]$Title) {
+    # Process.MainWindowHandle can identify an untitled helper on the isolated desktop.
+    $owner = Wait-SuiteElement $Title
+    $target.Refresh()
+    if ($target.HasExited -or $target.Path -ne $Executable -or
+        $owner.Current.ProcessId -ne $TestProcessId -or $owner.Current.Name -cne $Title -or
+        $owner.Current.ControlType -ne [System.Windows.Automation.ControlType]::Window -or
+        -not $owner.Current.NativeWindowHandle) { throw 'Wrong Reader window' }
+    return $owner
+}
+
 function Confirm-CommandState([string]$Title, [string]$Page, [switch]$Dirty) {
     $null = Wait-SuiteElement $Title
     $state = if ($Dirty) { 'Unsaved changes' } else { 'Original preserved' }
     $null = Wait-SuiteElement $state
     $null = Wait-SuiteElement 'Continuous scrolling   Ctrl+2'
     Confirm-SuitePage $Page
-    $target.Refresh()
-    if ($target.HasExited -or $target.MainWindowHandle -ne $window -or
-        $target.MainWindowTitle -cne $Title -or $target.Path -ne $Executable) {
+    if ((Get-CommandWindow $Title).Current.NativeWindowHandle -ne $window.ToInt64()) {
         throw 'Lost the original Reader window'
     }
     if (-not $Dirty -and [IO.Directory]::Exists($journal) -and
@@ -112,29 +121,33 @@ function Invoke-Palette([string]$Area, [string]$Name, [string]$Detail, [switch]$
     Write-Output "Verified $Area / $Name / $Detail, disabled=$($Unavailable.IsPresent)"
 }
 
-$entry = if ($Phase -eq 'rotate') { $readerTitle } else { "* $editorTitle" }
-$null = Wait-SuiteElement $entry
-$target.Refresh()
-$window = $target.MainWindowHandle
-if ($target.HasExited -or $target.MainWindowTitle -cne $entry -or $window -eq [IntPtr]::Zero -or
-    ($PreviousWindow -and $PreviousWindow -ne $window.ToInt64())) { throw 'Wrong Reader window' }
+function Test-PageNavigation([string]$Title, [string]$Destination='2') {
+    Invoke-Palette 'Tabs' "Links on this page$([char]0x2026)" 'Ctrl+Shift+K'
+    $list = Wait-SuiteElement 'Internal links in page order'
+    $picker = Get-FormDialogWindow $list 'Links on page 1'
+    $go = Get-PaletteButton $picker 'Go to page'
+    $go.GetCurrentPattern($invoke).Invoke()
+    $null = Wait-SuiteElement 'Previous page   PgUp'
+    Confirm-CommandState $Title $Destination
+    Invoke-Palette 'Tabs' 'Back to previous view' 'Alt+Left'
+    $null = Wait-SuiteElement 'Restored the saved reading position.'
+    Confirm-CommandState $Title '1'
+    Invoke-Palette 'Tabs' 'Forward to next view' 'Alt+Right'
+    $null = Wait-SuiteElement 'Previous page   PgUp'
+    Confirm-CommandState $Title $Destination
+}
+
+$entry = if ($Phase -eq 'undo') { "* $editorTitle" } else { $readerTitle }
+$rootWindow = Get-CommandWindow $entry
+$window = [IntPtr]$rootWindow.Current.NativeWindowHandle
+if ($PreviousWindow -and $PreviousWindow -ne $window.ToInt64()) { throw 'Wrong Reader window' }
 
 if ($Phase -eq 'rotate') {
     Confirm-CommandState $readerTitle '1'
     Invoke-Palette 'Editor' 'Rotate clockwise' 'Switch to Editor' -Unavailable
     Confirm-CommandState $readerTitle '1'
     if ($PageLinks) {
-        Invoke-Palette 'Tabs' "Links on this page$([char]0x2026)" 'Ctrl+Shift+K'
-        $list = Wait-SuiteElement 'Internal links in page order'
-        $picker = Get-FormDialogWindow $list 'Links on page 1'
-        $go = Get-PaletteButton $picker 'Go to page'
-        $go.GetCurrentPattern($invoke).Invoke()
-        $null = Wait-SuiteElement 'Previous page   PgUp'
-        Confirm-CommandState $readerTitle '2'
-        Invoke-Palette 'Tabs' 'Back to previous view' 'Alt+Left'
-        $null = Wait-SuiteElement 'Restored the saved reading position.'
-        Confirm-CommandState $readerTitle '1'
-        Invoke-Palette 'Tabs' 'Forward to next view' 'Alt+Right'
+        Test-PageNavigation $readerTitle
     } else {
         Invoke-Palette 'Reader' 'Next page' 'PgDown'
     }
@@ -143,12 +156,26 @@ if ($Phase -eq 'rotate') {
     Invoke-Palette 'File' 'Switch to Editor' ''
     $null = Wait-SuiteElement 'Rotate clockwise   Ctrl+R'
     Confirm-CommandState $editorTitle '2'
+    if ($PageLinks) {
+        Invoke-SuiteButton 'Previous page   PgUp'
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            $field = Wait-SuiteElement 'Page number' -Edit
+            if ($field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -eq '1') { break }
+            Start-Sleep -Milliseconds 60
+        } while ($timer.Elapsed.TotalSeconds -lt 5)
+        Confirm-CommandState $editorTitle '1'
+        Test-PageNavigation $editorTitle
+    }
     Invoke-Palette 'Editor' 'Rotate clockwise' 'Ctrl+R'
     $null = Wait-SuiteElement 'Undo   Ctrl+Z'
     Confirm-CommandState "* $editorTitle" '2' -Dirty
     if ([IO.Directory]::GetFiles($journal,'*.dpapi').Length -ne 1) {
         throw 'Expected one protected checkpoint'
     }
+} elseif ($Phase -eq 'follow') {
+    Confirm-CommandState $readerTitle '1'
+    Test-PageNavigation $readerTitle '3'
 } else {
     Confirm-CommandState "* $editorTitle" '2' -Dirty
     Invoke-Palette 'Reader' 'Undo' 'Ctrl+Z'
@@ -156,17 +183,22 @@ if ($Phase -eq 'rotate') {
     Confirm-CommandState $editorTitle '2'
     Invoke-Palette 'Reader' 'Undo' 'Nothing to undo' -Unavailable
     Confirm-CommandState $editorTitle '2'
+}
+if ($Phase -ne 'rotate') {
+    $closeTitle = if ($Phase -eq 'follow') { $readerTitle } else { $editorTitle }
     # Invoking Cancel through UIA can return while Qt still has the owner
     # disabled. Child controls can already report their own enabled state.
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $blocked = 0
     do {
-        $target.Refresh()
-        if ($target.HasExited -or $target.MainWindowHandle -ne $window -or
-            $target.MainWindowTitle -cne $editorTitle -or $target.Path -ne $Executable) {
+        $owner = Get-CommandWindow $closeTitle
+        if ($owner.Current.NativeWindowHandle -ne $window.ToInt64()) {
             throw 'Lost the Reader window after cancelling the palette'
         }
-        if ($target.CloseMainWindow()) { break }
+        if ($owner.Current.IsEnabled) {
+            $owner.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+            break
+        }
         $blocked++
         if ($watch.Elapsed.TotalSeconds -gt 4) { throw 'Reader still disabled after Cancel' }
         Start-Sleep -Milliseconds 40

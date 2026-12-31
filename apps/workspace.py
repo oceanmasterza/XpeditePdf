@@ -103,9 +103,10 @@ class Workspace(QMainWindow):
             if self._active.review_dialog is not None:
                 self._active.review_dialog.reject()
             self._shortcuts(self._active, False)
-            self._active.navigation.pause()
+            self._active.navigation.park()
         self._active = doc = self.current()
         if doc is not None:
+            doc.navigation.unpark()
             self._shortcuts(doc, True)
             if not self._closing:
                 self._resume(doc)

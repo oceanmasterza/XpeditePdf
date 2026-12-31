@@ -10,6 +10,7 @@ from contextlib import ExitStack, contextmanager
 from ctypes import wintypes as w
 from functools import wraps
 from pathlib import Path
+from time import sleep
 
 from .recovery import RecoveryError, _dpapi
 
@@ -215,7 +216,10 @@ _FORBIDDEN = 0x400 | 0x1000 | 0x40000 | 0x400000
 def _pin(stack, system, path, *, directory):
     # Decline known placeholders before requesting any data access. Recheck
     # attributes on the handle in case a component changed during the open.
-    if system.GetFileAttributesW(str(path)) & _FORBIDDEN:
+    attributes = system.GetFileAttributesW(str(path))
+    if attributes == 0xFFFFFFFF:
+        raise ctypes.WinError(ctypes.get_last_error())
+    if attributes & _FORBIDDEN:
         raise OSError
     # Open the component itself, without following a reparse point. Withhold
     # delete sharing on every ancestor until the caller owns the source lock.
@@ -227,14 +231,12 @@ def _pin(stack, system, path, *, directory):
     access = 0x81 if directory else 0x80000000  # READ_ATTRIBUTES | LIST_DIRECTORY or GENERIC_READ
     handle = system.CreateFileW(str(path), access, 3 if directory else 1, None, 3, flags, None)
     if handle == w.HANDLE(-1).value:
-        raise OSError
+        raise ctypes.WinError(ctypes.get_last_error())
     stack.callback(system.CloseHandle, handle)
     info = (w.DWORD * 2)()  # FileAttributeTagInfo
-    if (
-        not system.GetFileInformationByHandleEx(handle, 9, info, ctypes.sizeof(info))
-        or info[0] & _FORBIDDEN
-        or bool(info[0] & 0x10) != directory
-    ):
+    if not system.GetFileInformationByHandleEx(handle, 9, info, ctypes.sizeof(info)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if info[0] & _FORBIDDEN or bool(info[0] & 0x10) != directory:
         raise OSError
 
 
@@ -243,6 +245,22 @@ def _parents(stack, path):
     for parent in reversed(path.parents):
         _pin(stack, system, parent, directory=True)
     return system
+
+
+def _import_parents(stack, path):
+    """Retry brief Windows directory sharing conflicts only before reading any data."""
+    for delay in (0.01, 0.03, 0.06, None):
+        with ExitStack() as attempt:
+            try:
+                system = _parents(attempt, path)
+            except OSError as exc:
+                if exc.winerror != 32 or delay is None:
+                    raise
+            else:
+                stack.enter_context(attempt.pop_all())
+                return system
+        # Release the entire chain before waiting. Recheck from the volume root.
+        sleep(delay)
 
 
 @_errors(_UNAVAILABLE)
@@ -262,7 +280,7 @@ def read_local(path):
 
     _require(_absolute(str(path)), "Choose a local file.")
     with ExitStack() as stack:
-        system = _parents(stack, path)
+        system = _import_parents(stack, path)
         _pin(stack, system, path, directory=False)
         with lock_source(path) as stream:
             info = os.fstat(stream.fileno())

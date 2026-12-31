@@ -32,6 +32,7 @@ from core import batch_flow
 from core.workspace_store import _absolute
 
 from .search_pages import label
+from .table_selection import selected_index
 
 _STEPS = {
     "ocr": "OCR",
@@ -325,8 +326,7 @@ class BatchDialog(QDialog):
         self.order.setAccessibleName("Rule priority")
         self.order.setWordWrap(True)
         self.stack = QStackedWidget()
-        self.order.currentRowChanged.connect(self.stack.setCurrentIndex)
-        self.order.currentRowChanged.connect(self.rule_controls)
+        self.order.itemSelectionChanged.connect(self.rule_controls)
         left.addWidget(self.order)
         edit = QHBoxLayout()
         left.addLayout(edit)
@@ -358,9 +358,12 @@ class BatchDialog(QDialog):
         )
 
     def rule_controls(self):
-        count, i = self.stack.count(), self.order.currentRow()
-        self.add_rule.setEnabled(count < 16)
-        self.remove_rule.setEnabled(count > 1)
+        count, i = self.stack.count(), selected_index(self.order).row()
+        self.stack.setEnabled(0 <= i < count)
+        if 0 <= i < count:
+            self.stack.setCurrentIndex(i)
+        self.add_rule.setEnabled(0 <= i < count < 16)
+        self.remove_rule.setEnabled(count > 1 and 0 <= i < count)
         self.up.setEnabled(i > 0)
         self.down.setEnabled(0 <= i < count - 1)
 
@@ -388,20 +391,27 @@ class BatchDialog(QDialog):
 
     def new_rule(self):
         # Insert before the current rule so the default catch-all stays last.
-        self.insert_rule(self.order.currentRow())
+        i = selected_index(self.order).row()
+        if not 0 <= i < self.stack.count() < 16:
+            return
+        self.insert_rule(i)
         self.stack.currentWidget().prefix.setFocus()
 
     def delete_rule(self):
-        i = self.order.currentRow()
+        i = selected_index(self.order).row()
+        if i < 0 or self.stack.count() <= 1:
+            return
         rule = self.stack.widget(i)
         self.stack.removeWidget(rule)
         rule.deleteLater()
         self.order.takeItem(i)
-        self.stack.setCurrentIndex(self.order.currentRow())
+        self.order.setCurrentRow(min(i, self.stack.count() - 1))
         self.refresh_rules()
 
     def move_rule(self, delta):
-        i = self.order.currentRow()
+        i = selected_index(self.order).row()
+        if i < 0 or not 0 <= i + delta < self.stack.count():
+            return
         rule = self.stack.widget(i)
         self.stack.removeWidget(rule)
         self.stack.insertWidget(i + delta, rule)
@@ -439,8 +449,12 @@ class BatchDialog(QDialog):
         except (OSError, ValueError):
             self.message.setText("Cannot load these rules. Check the file and workflow format.")
             return
+        # Loading replaces every rule, even when no individual row is selected.
+        self.order.clear()
         while self.stack.count():
-            self.delete_rule()
+            rule = self.stack.widget(0)
+            self.stack.removeWidget(rule)
+            rule.deleteLater()
         for i, data in enumerate(flow["rules"]):
             self.insert_rule(i, data)
         self.order.setCurrentRow(0)

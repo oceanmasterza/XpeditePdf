@@ -86,6 +86,18 @@ FIND = dict(action="find", index=0, query="ID010000", direction=1)
 STOP = dict(action="stop", discard=True)
 
 
+def test_parked_render_cache_preserves_borrowed_cursor(manual, opened):
+    def check_cursor():
+        assert len(opened) == 1 and not opened[0].document.is_closed
+        return RENDER
+
+    job = Script(manual, RENDER, dict(action="release_render_cache"), check_cursor, STOP)
+    _, before, trimmed, after = job.run()
+    assert trimmed == {"data": {}, "pixels": False}
+    assert before == after and before["pixels"]
+    assert len(opened) == 1 and opened[0].document.is_closed
+
+
 def test_links_before_and_after_borrowing_cursor(manual, opened):
     links = dict(action="page_links", index=24_999)
     job = Script(manual, links, RENDER, links, STOP)

@@ -86,6 +86,17 @@ class PageIndex:
         begin = self.spans[index * 2]
         return bool(begin) and self.data.find(key, begin, self.spans[index * 2 + 1]) < 0
 
+    def matching_pages(self, start, end, query):
+        """Replay only a fully resolved interval for the exact page-list query."""
+        known = self.membership
+        if known is None or query != self.last_query or not 0 <= start < end <= self.pages:
+            return None
+        if known.find(0, start, end) >= 0:
+            return None
+        if known.find(1, start, end) < 0:
+            return range(start, end)
+        return [i for i in range(start, end) if known[i] == 2]
+
     def excludes_block(self, start, key):
         """Call only at a block boundary and only for a full block."""
         if not key or start < 0 or start + BLOCK > self.pages or start % BLOCK:

@@ -152,3 +152,84 @@ def test_invalid_search_offsets_rejected(session):
     assert session.find(0, "secret", 1, Event(), ignore, offset=count, all_pages=True) == dict(
         pages=[], total=count
     )
+
+
+def test_cached_page_lists_require_every_exact_result(monkeypatch):
+    idx = PageIndex(260)
+    monkeypatch.setattr(PageIndex, "_lookup", lambda self, doc, i, *args: i % 3 == 1)
+    for i in range(259):
+        idx.lookup(None, i, "東京42", token("東京42"), True)
+    assert idx.matching_pages(0, 128, "東京42") == list(range(1, 128, 3))
+    assert idx.matching_pages(128, 256, "東京 42") is None
+    assert idx.matching_pages(256, 260, "東京42") is None
+    assert idx.matching_pages(256, 261, "東京42") is None
+    idx.lookup(None, 259, "東京42", token("東京42"), True)
+    assert idx.matching_pages(256, 260, "東京42") == [256, 259]
+    idx.lookup(None, 0, "other", token("other"), True)
+    assert idx.matching_pages(0, 128, "東京42") is None
+
+
+def test_dense_repeat_replays_blocks_and_still_checks_native_geometry(tmp_path, monkeypatch):
+    path = tmp_path / "dense-repeat.pdf"
+    with pdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((36, 72), "Frequent term")
+        for _ in range(2080):
+            doc.fullcopy_page(0)
+        doc.save(path)
+    with closing(Session(path)) as session:
+        expected = list(range(2081))
+        assert collect(session, "Frequent", slice_ms=None) == expected
+        cache = session._index
+        lookup = cache.lookup
+        calls = []
+
+        def counted(*args):
+            calls.append(args[1])
+            return lookup(*args)
+
+        monkeypatch.setattr(cache, "lookup", counted)
+        part = session.find(0, "Frequent", 1, Event(), ignore, all_pages=True)
+        assert part == dict(total=2081, resume=2048, pages=expected[:2048])
+        assert collect(session, "Frequent", offset=2048) == expected[2048:]
+        assert calls == []
+
+        class FaultedSource:
+            document = session.doc
+
+            def check(self, *, progress=False):
+                assert progress
+                raise OSError("Read failed during replay")
+
+        with pytest.raises(OSError, match="Read failed during replay"):
+            session.find(0, "Frequent", 1, Event(), ignore, all_pages=True, _source=FaultedSource())
+        assert collect(session, "Frequent", offset=31, slice_ms=None) == expected[31:]
+        assert session.find(7, "Frequent", 1, Event(), ignore) == oracle(
+            session.doc, 7, "Frequent", 1
+        )
+        assert calls[-1] == 7
+        signal = Event()
+        with pytest.raises(InterruptedError):
+            session.find(0, "Frequent", 1, signal, lambda *_: signal.set(), all_pages=True)
+        assert collect(session, "Frequent", slice_ms=0.000001) == expected
+        assert collect(session, "Frequent term", slice_ms=None) == expected
+        assert collect(session, "Frequent-term", slice_ms=None) == []
+
+
+def test_mixed_replay_resumes_at_exact_result_limit(tmp_path):
+    # Both spellings have the same index key. Only native matches count.
+    path = tmp_path / "mixed-repeat.pdf"
+    with pdf.open() as doc:
+        for text in ("A 1", "A-1"):
+            doc.new_page().insert_text((60, 60), text)
+        for i in range(2, 2097):
+            doc.fullcopy_page(0 if i % 64 == 0 else 1)
+        doc.save(path)
+    expected = [i for i in range(2097) if i % 64]
+    with closing(Session(path)) as session:
+        assert collect(session, "A-1", slice_ms=None) == expected
+        resume = expected[2047] + 1
+        part = session.find(0, "A-1", 1, Event(), ignore, all_pages=True)
+        assert part == dict(total=2097, pages=expected[:2048], resume=resume)
+        assert collect(session, "A-1", offset=resume) == expected[2048:]
+        assert collect(session, "A 1") == list(range(0, 2097, 64))

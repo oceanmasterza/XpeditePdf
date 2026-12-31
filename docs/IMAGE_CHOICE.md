@@ -1,4 +1,4 @@
-# Crop or replace a single picture
+# Edit a single picture
 
 In Editor select **Edit image**. Click a box on the preview, or use the arrow keys in the placement list. Each number identifies a position on the displayed page. The list shows source image pixels, the top-left position and the displayed box size in PDF points. The preview follows page rotation. On pages with more than 64 positions only the selected box has a number.
 
@@ -7,6 +7,14 @@ In Editor select **Edit image**. Click a box on the preview, or use the arrow ke
 **Every use of this image in the PDF** affects the same shared image object, including uses on other pages or outside the preview. Images that look alike can be separate objects. The global operation requires a second confirmation after picking a PNG or JPEG. Enter on the default warning button and Escape both cancel. The picker sends a placement identifier for single edits, omitting it only after explicit global confirmation. The worker performs final safety checks and can refuse a change.
 
 The replacement fills the original bounds and can stretch. Review the result, use Undo if needed and choose Save copy to keep changes. This tool does not remove all underlying data or provide redaction.
+
+## Opacity and blend mode
+
+Select **Only this placement** and choose **Opacity and blend…**. Enter 1–100% opacity, choose a blend mode, or set both. **Keep existing** preserves that attribute. Try **Multiply** to darken overlapping colors or **Screen** to lighten them. Select **Preview** and check the whole page before choosing **Apply**. Changes to either field require a fresh preview.
+
+Transparency can reveal artwork or text behind the image. It cannot redact content. The image samples stay intact. The new settings apply only while drawing this placement. Repeated changes add graphics instructions. Undo or save a copy and reopen it to review the result.
+
+The worker checks a directly named image and its placement before applying the change. It refuses ambiguous, masked, linked or unsupported placements and edits with no visible difference at review resolution. For faint images omitted from normal text extraction, the worker checks the drawing geometry against the page instructions. A previous clip stays in place.
 
 ## Crop one placement
 

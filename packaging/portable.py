@@ -114,6 +114,12 @@ def main():
 
     verify_hooks(OUTPUT)
     verify_versions(OUTPUT, revision)
+    subprocess.run(
+        [sys.executable, "-B", "-m", "tools.startup_icons", OUTPUT / "_internal/apps/icons"],
+        cwd=ROOT,
+        check=True,
+        env=tool_environment(epoch, revision),
+    )
     shutil.copytree(runtime, OUTPUT / "_internal/ocr")
     adapter = ROOT / ".deps/stage/pdfstage.dll"
     installed = OUTPUT / "_internal/pymupdf/pdfstage.dll"

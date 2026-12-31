@@ -13,6 +13,7 @@ import re
 import tempfile
 import uuid
 from ctypes import wintypes as w
+from io import BytesIO
 from pathlib import Path
 
 from .storage import _protected_staging, identity
@@ -96,6 +97,7 @@ def _guard(cancel):
 def _atomic_write(destination: Path, payload, cancel):
     # Let Windows reclaim a partial stream even if the worker dies during a
     # large write or flush. Only publish a second name after the final guard.
+    _guard(cancel)
     protected = _protected_staging(destination.parent)
     staged = tempfile.NamedTemporaryFile(
         dir=destination.parent, prefix=".checkpoint-", suffix=".tmp", delete=protected
@@ -104,11 +106,19 @@ def _atomic_write(destination: Path, payload, cancel):
     try:
         with staged:
             chunks = (payload,) if isinstance(payload, bytes) else payload
+            # A protected manifest can arrive as one large byte string, even
+            # when its associated images are already streamed.
+            limit = 1024 * 1024
             for chunk in chunks:
-                if staged.write(chunk) != len(chunk):
-                    raise OSError("Incomplete recovery checkpoint.")
+                view = memoryview(chunk)
+                for offset in range(0, len(view), limit):
+                    _guard(cancel)
+                    block = view[offset : offset + limit]
+                    if staged.write(block) != len(block):
+                        raise OSError("Incomplete recovery checkpoint.")
                 _guard(cancel)
             staged.flush()
+            _guard(cancel)
             os.fsync(staged.fileno())
             _guard(cancel)
             if protected:
@@ -126,11 +136,13 @@ def _atomic_write(destination: Path, payload, cancel):
         raise
 
 
-def _ops(past, *, decode: bool, media=None):
+def _ops(past, *, decode: bool, media=None, cancel=None):
     if not isinstance(past, list) or not past:
         raise ValueError("Missing edit history")
     result = []
-    for record in past:
+    for index, record in enumerate(past):
+        if index % 256 == 0:
+            _guard(cancel)
         if not isinstance(record, dict) or type(record.get("page")) is not int:
             raise ValueError("Invalid edit record")
         op = record.copy()
@@ -151,7 +163,13 @@ def _ops(past, *, decode: bool, media=None):
             "append",
             "insert_pdf",
             "image",
+            "table_row",
+            "edit_link",
+            "image_paint",
             "crop_image",
+            "background",
+            "visibility",
+            "vector",
             "crop_page",
             "resize_page",
             "deskew",
@@ -210,6 +228,30 @@ def _ops(past, *, decode: bool, media=None):
             from .page_crop import validate
 
             validate(op)
+        if op["kind"] == "background":
+            from .background import validate
+
+            validate(op)
+        if op["kind"] == "visibility":
+            from .visibility import validate
+
+            validate(op)
+        if op["kind"] == "vector":
+            from .vectors import validate
+
+            validate(op)
+        if op["kind"] == "table_row":
+            from .table_row import validate
+
+            validate(op)
+        if op["kind"] == "edit_link":
+            from .edit_link import validate
+
+            validate(op)
+        if op["kind"] == "image_paint":
+            from .image_paint import validate
+
+            validate(op)
         if op["kind"] == "crop_image":
             from .crop import validate
 
@@ -242,7 +284,7 @@ def _ops(past, *, decode: bool, media=None):
     return result
 
 
-def _history_digest(records, cancel=None) -> str:
+def _history_digest(records, cancel=None, *, output=None) -> str:
     """Additional corruption check inside the user-protected envelope."""
     digest = hashlib.sha256()
     # Keep the exact v1 byte stream, including one newline per record.
@@ -250,9 +292,45 @@ def _history_digest(records, cancel=None) -> str:
     for index, record in enumerate(records):
         if index % 256 == 0:
             _guard(cancel)
-        digest.update(encode(record).encode())
+        encoded = encode(record).encode()
+        digest.update(encoded)
         digest.update(b"\n")
+        if output is not None:
+            if index:
+                output.write(b",")
+            output.write(encoded)
     return digest.hexdigest()
+
+
+def _manifest(metadata, records, cancel):
+    """Write the same canonical records used by the v1 digest exactly once."""
+    _guard(cancel)
+    prefix = json.dumps(metadata, allow_nan=False, separators=(",", ":")).encode()
+    with BytesIO() as output:
+        output.write(prefix[:-1])
+        if metadata:
+            output.write(b",")
+        output.write(b'"past":[')
+        checksum = _history_digest(records, cancel, output=output)
+        _guard(cancel)
+        output.write(b'],"history_sha256":"' + checksum.encode("ascii") + b'"}')
+        return output.getvalue()
+
+
+def _read_manifest(stream, length, cancel):
+    """Bound each disk read and stop before decryption if cancelled."""
+    with BytesIO() as protected:
+        while length:
+            _guard(cancel)
+            block = stream.read(min(length, 1024 * 1024))
+            if not block:
+                raise ValueError("Incomplete recovery header.")
+            protected.write(block)
+            length -= len(block)
+        _guard(cancel)
+        plaintext = _dpapi(protected.getvalue(), decrypt=True)
+    _guard(cancel)
+    return json.loads(plaintext)
 
 
 class Journal:
@@ -353,7 +431,7 @@ class Journal:
                     if not 0 < length <= 0xFFFFFFFF:
                         raise ValueError("Invalid journal file")
                     _guard(cancel)
-                    payload = json.loads(_dpapi(stream.read(length), decrypt=True))
+                    payload = _read_manifest(stream, length, cancel)
                     past = payload.pop("past")
                     if payload.pop("history_sha256") != _history_digest(past, cancel):
                         raise ValueError("Damaged history")
@@ -365,7 +443,7 @@ class Journal:
                     if payload != binding:
                         raise ValueError("Journal binding mismatch")
                     images = load(stream, records, store, cancel) if sliced else None
-                    restored = _ops(past, decode=True, media=images)
+                    restored = _ops(past, decode=True, media=images, cancel=cancel)
                 self._unchanged()
             except BaseException:
                 lease.close()
@@ -399,7 +477,7 @@ class Journal:
             token = self._file.stem.rsplit("-", 1)[1]
             payload = self._binding(token)
             images = {}
-            payload["past"] = _ops(past, decode=False, media=images)
+            records = _ops(past, decode=False, media=images, cancel=cancel)
             if images:
                 payload["format"] = (
                     3
@@ -409,15 +487,14 @@ class Journal:
                             op["kind"] == "ocr_range"
                             and any(type(layer["words"]) is int for layer in op["layers"])
                         )
-                        for op in payload["past"]
+                        for op in records
                     )
                     else 2
                 )
                 payload["images"] = [
                     [image.size, image.digest, image.protected_digest] for image in images
                 ]
-            payload["history_sha256"] = _history_digest(payload["past"], cancel)
-            plaintext = json.dumps(payload, allow_nan=False, separators=(",", ":")).encode()
+            plaintext = _manifest(payload, records, cancel)
             _guard(cancel)
             protected = _dpapi(plaintext)
             _guard(cancel)

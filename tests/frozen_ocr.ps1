@@ -262,15 +262,22 @@ public static class SuiteSaveDialog {
         return p==pid && IsWindowVisible(h) && b.ToString()==cls;
     }
     [DllImport("user32")] static extern bool EnumWindows(Visit fn,IntPtr param);
+    [DllImport("user32")] static extern bool IsWindowEnabled(IntPtr h);
     public static void NextChoice(int pid, string title) {
         IntPtr dlg = IntPtr.Zero;
+        int count = 0;
         EnumWindows(delegate(IntPtr h, IntPtr arg) {
             int own; GetWindowThreadProcessId(h,out own);
-            if (own==pid && IsWindowVisible(h) && Read(h)==title) dlg=h;
+            if (own==pid && IsWindowVisible(h) && IsWindowEnabled(h) && Read(h)==title) {
+                dlg=h;
+                count++;
+            }
             return true;
         },IntPtr.Zero);
-        if (dlg==IntPtr.Zero) throw new Exception("Expected test dialog " + title);
-        if (!PostMessage(dlg,256,(IntPtr)40,(IntPtr)1) || !PostMessage(dlg,257,(IntPtr)40,(IntPtr)1))
+        if (count!=1) throw new Exception("Expected one enabled test dialog " + title);
+        // Extended Down arrow, scan code 0x50, including the transition bits on release.
+        if (!PostMessage(dlg,256,(IntPtr)40,(IntPtr)0x01500001) ||
+            !PostMessage(dlg,257,(IntPtr)40,(IntPtr)unchecked((int)0xC1500001)))
             throw new Exception("Cannot move test selection");
     }
     public static bool TryChoose(IntPtr dlg, int pid, string path, bool adding) {
@@ -395,12 +402,37 @@ public static class SuiteSaveDialog {
         $combo = Wait-SuiteElement $Label -Combo
         $value = $combo.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
         if ($value.Current.Value -ne $Initial) { throw "Unexpected initial choice for $Label" }
-        if ($Steps) { $combo.SetFocus() }
+        if ($Steps) {
+            $combo.SetFocus()
+            $focus = [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::HasKeyboardFocusProperty, $true)
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            # The initial dialog focus can change while Qt finishes showing it.
+            # Require consecutive focused observations before sending the first key.
+            $stable = 0
+            while ($stable -lt 3) {
+                if ($target.HasExited -or $timer.ElapsedMilliseconds -ge 4000) {
+                    throw "No keyboard focus on $Label in $Title"
+                }
+                Start-Sleep -Milliseconds 50
+                if ($combo.Current.HasKeyboardFocus -or $null -ne $combo.FindFirst($descendants, $focus)) {
+                    $stable++
+                } else {
+                    $stable = 0
+                    $combo.SetFocus()
+                }
+            }
+            if ($target.HasExited -or $combo.Current.ProcessId -ne $TestProcessId) {
+                throw "Lost the owned choice in $Title"
+            }
+        }
         foreach ($choice in $Steps) {
             [SuiteSaveDialog]::NextChoice($TestProcessId, $Title)
             $step = [System.Diagnostics.Stopwatch]::StartNew()
             while ($value.Current.Value -ne $choice) {
-                if ($target.HasExited -or $step.Elapsed.TotalSeconds -gt 3) { throw "Cannot select $choice" }
+                if ($target.HasExited -or $step.Elapsed.TotalSeconds -gt 3) {
+                    throw "Cannot select $choice in $Title, current value $($value.Current.Value), focus $($combo.Current.HasKeyboardFocus), enabled $($combo.Current.IsEnabled)"
+                }
                 Start-Sleep -Milliseconds 60
             }
         }

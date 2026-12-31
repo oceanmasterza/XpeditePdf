@@ -176,6 +176,7 @@ class Receiver(QThread):
 
 
 class Bridge(QObject):
+    drained = Signal()
     checkpoint_wait = Signal()
     pdf_activity = Signal(object)
     progress = Signal(int, int)
@@ -339,7 +340,10 @@ class Bridge(QObject):
     def pump(self):
         import json
 
-        if not self.queue or self.current or self.stopping or self.dead:
+        if self.current or self.stopping or self.dead:
+            return
+        if not self.queue:
+            self.drained.emit()
             return
         _, (request, self.current) = self.queue.popitem(last=False)
         self.request = request

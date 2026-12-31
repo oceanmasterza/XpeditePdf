@@ -98,6 +98,43 @@ def _translation_files(pack, suite):
     return files
 
 
+def _inputs(release, revision, pack, stage=None):
+    suite, samples = _release(release, revision)
+    files = check_folder(suite)
+    files[MANIFEST] = digest(suite / MANIFEST)
+    expected = {str(Path(suite.name) / name): value for name, value in files.items()}
+    with (
+        ZipFile(release / f"{suite.name}-portable.zip") as portable,
+        ZipFile(samples) as examples,
+    ):
+        _guide(portable, suite.name + "/")
+        _guide(examples, "")
+        if sorted(portable.namelist()) != sorted(Path(k).as_posix() for k in expected):
+            raise ValueError("Different portable file inventory.")
+        names = examples.namelist()
+        if len(names) != 26 or "START-HERE.md" not in names:
+            raise ValueError("Incomplete sample set.")
+        for name in names:
+            if name != "START-HERE.md" and not re.fullmatch(r"Samples/[\w .-]+", name):
+                raise ValueError("Unexpected sample name.")
+            key = str(Path(name))
+            if key in expected:
+                raise ValueError("Duplicate sample name.")
+            with examples.open(name) as stream:
+                expected[key] = hashlib.file_digest(stream, "sha256").hexdigest()
+        if stage is not None:
+            portable.extractall(stage)
+            examples.extractall(stage)
+    if pack is not None:
+        files = _translation_files(pack, suite)
+        target = Path(suite.name) / "_internal/translation/v1"
+        expected.update({str(target / name): h for name, h in files.items()})
+        if stage is not None:
+            shutil.copytree(pack, stage / target)
+            _verify_pack(stage / target)
+    return expected
+
+
 def assemble(root, revision, pack=None):
     if os.name != "nt" or not re.fullmatch("[a-f0-9]{7,40}", revision):
         raise ValueError("Use a Windows checkpoint revision.")
@@ -105,39 +142,9 @@ def assemble(root, revision, pack=None):
     destination = root / "build" / ("owner-local-" + revision)
     if os.path.lexists(destination):
         raise FileExistsError(destination)
-    suite, samples = _release(release, revision)
-    files = check_folder(suite)
-    files[MANIFEST] = digest(suite / MANIFEST)
-    expected = {str(Path(suite.name) / name): value for name, value in files.items()}
     with tempfile.TemporaryDirectory(dir=destination.parent, prefix="kit-") as tmp:
         stage = Path(tmp) / "ready"
-        with (
-            ZipFile(release / f"{suite.name}-portable.zip") as portable,
-            ZipFile(samples) as examples,
-        ):
-            _guide(portable, suite.name + "/")
-            _guide(examples, "")
-            if sorted(portable.namelist()) != sorted(Path(k).as_posix() for k in expected):
-                raise ValueError("Different portable file inventory.")
-            names = examples.namelist()
-            if len(names) != 26 or "START-HERE.md" not in names:
-                raise ValueError("Incomplete sample set.")
-            for name in names:
-                if name != "START-HERE.md" and not re.fullmatch(r"Samples/[\w .-]+", name):
-                    raise ValueError("Unexpected sample name.")
-                key = str(Path(name))
-                if key in expected:
-                    raise ValueError("Duplicate sample name.")
-                with examples.open(name) as stream:
-                    expected[key] = hashlib.file_digest(stream, "sha256").hexdigest()
-            portable.extractall(stage)
-            examples.extractall(stage)
-        if pack is not None:
-            files = _translation_files(pack, suite)
-            target = Path(suite.name) / "_internal/translation/v1"
-            expected.update({str(target / name): h for name, h in files.items()})
-            shutil.copytree(pack, stage / target)
-            _verify_pack(stage / target)
+        expected = _inputs(release, revision, pack, stage)
         if _inventory(stage) != expected:
             raise ValueError("Staged owner kit differs from its inputs.")
         with (stage / "local-checksums.json").open("x", encoding="utf8") as stream:
@@ -146,9 +153,26 @@ def assemble(root, revision, pack=None):
     print(f"Verified {len(expected)} files in {destination}.")
 
 
+def verify(root, revision, pack=None):
+    """Recheck an existing kit against the checkpoint, including the optional pack."""
+    if os.name != "nt" or not re.fullmatch("[a-f0-9]{7,40}", revision):
+        raise ValueError("Use a Windows checkpoint revision.")
+    destination = root / "build" / ("owner-local-" + revision)
+    if not destination.is_dir() or destination.is_symlink() or destination.is_junction():
+        raise ValueError("Expected a local owner kit directory.")
+    actual = _inventory(destination)
+    expected = _inputs(root / "dist" / revision, revision, pack)
+    if actual.pop("local-checksums.json", None) is None or actual != expected:
+        raise ValueError("Owner kit differs from its inputs.")
+    if json.loads((destination / "local-checksums.json").read_bytes()) != expected:
+        raise ValueError("Owner kit checksums differ from the checkpoint.")
+    print(f"Reverified {len(expected)} files in {destination}.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("revision")
     parser.add_argument("--pack", type=Path, help="Trusted local translation/v1 folder")
+    parser.add_argument("--verify", action="store_true", help="Recheck an existing kit in place")
     args = parser.parse_args()
-    assemble(ROOT, args.revision, args.pack)
+    (verify if args.verify else assemble)(ROOT, args.revision, args.pack)

@@ -1,8 +1,8 @@
-# Only called by frozen_tab_ocr.py against its own two generated ledger pages.
+# Only called by frozen_tab_ocr.py against its own generated ledger pages.
 param([Parameter(Mandatory)][int]$TestProcessId,
       [Parameter(Mandatory)][long]$StartMillis,
       [Parameter(Mandatory)][string]$Executable,
-      [Parameter(Mandatory)][ValidateSet('first','second','undoSecond','undoFirst')][string]$Phase)
+      [Parameter(Mandatory)][ValidateSet('first','second','undoSecond','undoFirst','northZoom','southOpen','southZoom','northReturn','northResume','portfolioOpen','portfolioSwitch','finish')][string]$Phase)
 $ErrorActionPreference = 'Stop'
 $folder = (Get-Location).ProviderPath
 $north = 'North ledger.pdf'
@@ -18,24 +18,24 @@ if ([IO.Path]::GetFileName($folder) -cne 'profile' -or
 . (Join-Path $PSScriptRoot 'frozen_edit_helpers.ps1')
 
 $dash = [char]0x2014
-function Select-SecondLedger {
-    $reader = Wait-SuiteElement "* $north $dash XpeditePdf Editor"
-    $name = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::NameProperty, $south)
+function Select-Ledger([string]$Title, [string]$Name) {
+    $reader = Wait-SuiteElement $Title
+    $byName = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
     $type = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
         [System.Windows.Automation.ControlType]::TabItem)
-    $filter = [System.Windows.Automation.AndCondition]::new($name, $type)
+    $filter = [System.Windows.Automation.AndCondition]::new($byName, $type)
     $tabs = $reader.FindAll($descendants, $filter)
     if ($target.HasExited -or $tabs.Count -ne 1 -or
         $tabs[0].Current.ProcessId -ne $TestProcessId -or -not $tabs[0].Current.IsEnabled) {
-        throw 'Expected one pending second tab in the owned Reader'
+        throw 'Expected one requested tab in the owned Reader'
     }
     $pattern = $tabs[0].GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
-    if ($pattern.Current.IsSelected) { throw 'Second tab already active' }
+    if ($pattern.Current.IsSelected) { throw 'Requested tab already active' }
     $pattern.Select()
-    $null = Wait-SuiteElement "$south $dash XpeditePdf Reader"
-    Write-Output 'Confirmed deferred second tab activation'
+    $null = Wait-SuiteElement "$Name $dash XpeditePdf Reader"
+    Write-Output "Confirmed activation of $Name"
 }
 
 function Confirm-Absent([string]$Term) {
@@ -91,11 +91,88 @@ function Undo-Recognition([string]$Name, [string]$Invoice) {
 }
 
 switch ($Phase) {
+    { $_ -in @('northZoom','southZoom') } {
+        $name = if ($Phase -eq 'northZoom') { $north } else { $south }
+        $null = Wait-SuiteElement "$name $dash XpeditePdf Reader"
+        $null = Wait-SuiteElement '100%'
+        $levels = if ($Phase -eq 'northZoom') { 120,144,173,207 } else { 120,144,173 }
+        foreach ($level in $levels) {
+            Invoke-SuiteButton 'Zoom in   Ctrl++'
+            $null = Wait-SuiteElement "$level%"
+            $null = Wait-SuiteElement 'Edit'
+            Start-Sleep -Milliseconds 450
+        }
+        Confirm-SuitePage '1'
+    }
+    'southOpen' {
+        Select-Ledger "$north $dash XpeditePdf Reader" $south
+        $null = Wait-SuiteElement '100%'
+        $null = Wait-SuiteElement 'Edit'
+        Confirm-SuitePage '1'
+    }
+    'northReturn' {
+        Select-Ledger "$south $dash XpeditePdf Reader" $north
+        $null = Wait-SuiteElement '207%'
+        $null = Wait-SuiteElement 'Edit'
+        Confirm-SuitePage '1'
+    }
+    'portfolioOpen' {
+        $current = $south
+        foreach ($name in @('Book 2.pdf','Book 3.pdf','Book 4.pdf','Book 5.pdf',$north)) {
+            Select-Ledger "$current $dash XpeditePdf Reader" $name
+            $current = $name
+        }
+        $null = Wait-SuiteElement '207%'
+    }
+    'portfolioSwitch' {
+        $current = $north
+        foreach ($round in 1..4) {
+            foreach ($name in @($south,'Book 2.pdf','Book 3.pdf','Book 4.pdf','Book 5.pdf',$north)) {
+                $timer = [Diagnostics.Stopwatch]::StartNew()
+                Select-Ledger "$current $dash XpeditePdf Reader" $name
+                $zoom = if ($name -eq $north) { '207%' } else { '100%' }
+                $null = Wait-SuiteElement $zoom
+                $null = Wait-SuiteElement 'Continuous scrolling   Ctrl+2'
+                $timer.Stop()
+                Write-Output "SwitchMs $($timer.ElapsedMilliseconds)"
+                $current = $name
+            }
+        }
+        Confirm-SuitePage '1'
+    }
+    'northResume' {
+        $null = Wait-SuiteElement "$north $dash XpeditePdf Reader"
+        $level = Wait-SuiteElement '207%'
+        $ready = Wait-SuiteElement 'Continuous scrolling   Ctrl+2'
+        $plus = Wait-SuiteElement 'Zoom in   Ctrl++'
+        $action = $plus.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $action.Invoke()
+        $invoked = $timer.ElapsedMilliseconds
+        while ($level.Current.Name -cne '249%' -or !$ready.Current.IsEnabled) {
+            if ($target.HasExited -or $timer.Elapsed.TotalSeconds -gt 12) { throw 'Zoom did not complete' }
+            Start-Sleep -Milliseconds 5
+        }
+        $timer.Stop()
+        if ($level.Current.ProcessId -ne $TestProcessId -or $ready.Current.ProcessId -ne $TestProcessId) {
+            throw 'Lost owned Reader controls'
+        }
+        Confirm-SuitePage '1'
+        Write-Output "ZoomReadyMs $($timer.ElapsedMilliseconds)"
+        Write-Output "ZoomInvokeMs $invoked"
+    }
+    'finish' {
+        $reader = Wait-SuiteElement "$north $dash XpeditePdf Reader"
+        $null = Wait-SuiteElement 'Original preserved'
+        if ($target.HasExited -or $reader.Current.ProcessId -ne $TestProcessId) { throw 'Lost Reader' }
+        $reader.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+        if (-not $target.WaitForExit(12000)) { throw 'Reader did not exit' }
+    }
     'first' {
         Start-Recognition $north '8201' '8209'
     }
     'second' {
-        Select-SecondLedger
+        Select-Ledger "* $north $dash XpeditePdf Editor" $south
         Start-Recognition $south '8209' '8201'
     }
     'undoSecond' {
@@ -110,9 +187,13 @@ switch ($Phase) {
         if (-not [IO.Directory]::Exists($journal) -or [IO.Directory]::GetFileSystemEntries($journal).Length) {
             throw 'Recovery residue before close'
         }
-        $target.Refresh()
-        if ($target.HasExited -or $target.MainWindowTitle -cne "$north $dash XpeditePdf Editor" -or
-            -not $target.CloseMainWindow()) { throw 'Cannot close clean owned Reader' }
+        # MainWindowTitle can refer to an untitled helper on a private desktop.
+        $owner = Wait-SuiteElement "$north $dash XpeditePdf Editor"
+        if ($target.HasExited -or $owner.Current.ProcessId -ne $TestProcessId -or
+            !$owner.Current.NativeWindowHandle -or !$owner.Current.IsEnabled) {
+            throw 'Cannot close clean owned Reader'
+        }
+        $owner.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
         if (-not $target.WaitForExit(12000)) { throw 'Reader did not exit' }
     }
 }

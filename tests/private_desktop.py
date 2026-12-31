@@ -239,6 +239,89 @@ def isolated():
 
 
 def workflow(args):
+    if args[:1] in (
+        ["--page-links-only"],
+        ["--tab-memory"],
+        ["--tab-scan"],
+        ["--tab-portfolio"],
+        ["--tab-ocr-only"],
+        ["--form-handoff-only"],
+        ["--form-json-only"],
+        ["--editor-json-only"],
+        ["--help-only"],
+        ["--measure-only"],
+        ["--dimensions-only"],
+        ["--layout-only"],
+        ["--installed-layout"],
+        ["--signature-only"],
+        ["--installed-signature"],
+        ["--stacking-only"],
+        ["--installed-stacking"],
+        ["--vectors-only"],
+        ["--installed-vectors"],
+        ["--typography-only"],
+        ["--installed-typography"],
+        ["--installed-dimensions"],
+        ["--installed-review"],
+    ):
+        import re
+
+        if len(args) != 2 or not re.fullmatch(r"[0-9a-f]{7,40}", args[1]):
+            raise ValueError("Choose one packaged revision.")
+        bundle = f"dist/{args[1]}/XpeditePdf"
+        if args[0] == "--tab-memory":
+            return ["-m", "tests.frozen_tab_ocr", "--bundle", bundle, "--memory"], 240
+        if args[0] == "--tab-portfolio":
+            return ["-m", "tests.frozen_tab_ocr", "--bundle", bundle, "--portfolio"], 360
+        if args[0] == "--tab-scan":
+            return ["-m", "tests.frozen_tab_ocr", "--bundle", bundle, "--scan-memory"], 300
+        if args[0] == "--tab-ocr-only":
+            return ["-m", "tests.frozen_tab_ocr", "--bundle", bundle, "--compare-environment"], 480
+        if args[0] == "--layout-only":
+            return ["-m", "tests.frozen_reflow", "--bundle", bundle, "--layout"], 480
+        if args[0] == "--installed-layout":
+            return ["packaging/installer/review.py", args[1], "--layout"], 650
+        if args[0] == "--signature-only":
+            return ["-m", "tests.frozen_reflow", "--bundle", bundle, "--signature"], 480
+        if args[0] == "--installed-signature":
+            return ["packaging/installer/review.py", args[1], "--signature"], 650
+        if args[0] == "--stacking-only":
+            return ["-m", "tests.frozen_reflow", "--bundle", bundle, "--stacking"], 480
+        if args[0] == "--installed-stacking":
+            return ["packaging/installer/review.py", args[1], "--stacking"], 650
+        if args[0] == "--vectors-only":
+            return ["-m", "tests.frozen_reflow", "--bundle", bundle, "--vectors"], 480
+        if args[0] == "--installed-vectors":
+            return ["packaging/installer/review.py", args[1], "--vectors"], 650
+        if args[0] == "--typography-only":
+            return ["-m", "tests.frozen_reflow", "--bundle", bundle, "--typography"], 480
+        if args[0] == "--installed-typography":
+            return ["packaging/installer/review.py", args[1], "--typography"], 650
+        if args[0] == "--dimensions-only":
+            return ["-m", "tests.frozen_measurements", args[1], "--dimensions"], 420
+        if args[0] == "--installed-dimensions":
+            return ["packaging/installer/review.py", args[1], "--dimensions"], 1350
+        if args[0] == "--installed-review":
+            return ["packaging/installer/review.py", args[1]], 1100
+        if args[0] == "--measure-only":
+            return ["-m", "tests.frozen_measurements", args[1]], 180
+        if args[0] == "--help-only":
+            return ["-m", "tests.frozen_help", "--bundle", bundle], 120
+        if args[0] in ("--form-handoff-only", "--form-json-only", "--editor-json-only"):
+            exchange = args[0] != "--form-handoff-only"
+            return [
+                "-m",
+                "tests.frozen_checkboxes",
+                "--bundle",
+                bundle,
+                "--radio",
+                "--dropdown",
+                "--text",
+                "--handoff",
+                *(["--exchange"] if exchange else []),
+                *(["--editor"] if args[0] == "--editor-json-only" else []),
+            ], 300 if exchange else 200
+        return ["-m", "tests.frozen_commands", "--bundle", bundle, "--page-links"], 250
     if args[:1] == ["--reader-startup"]:
         import re
 
@@ -266,6 +349,8 @@ def workflow(args):
         # each package. Keep the individual workflow timeouts unchanged.
         extra = 5 if "--books" in args else 3 if "--opendocument" in args else int("--odp" in args)
         seconds = 1500 + 120 * extra + (500 if "--page-links" in args else 0)
+        if "--offline-help" in args:
+            seconds += 240
         return ["packaging/installer/workflows.py", *args[1:]], seconds
     return ["-m", "tests.frozen_ocr", *args], 180 if "--dense" in args else 115
 

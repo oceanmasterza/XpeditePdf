@@ -23,6 +23,65 @@ class Draw:
     rect: tuple
     width: int
     height: int
+    transform: tuple
+
+
+class _ImageGeometry(m.FzDevice2):
+    """Recover faint placements omitted by the structured text device."""
+
+    def __init__(self, rotation, cancel):
+        super().__init__()
+        self.unrotate = ~rotation
+        self.cancel = cancel
+        self.rows = []
+        self.failed = False
+        self.use_virtual_fill_image()
+
+    def fill_image(self, ctx, image, ctm, alpha, *args):
+        if self.failed:
+            return
+        try:
+            _check(self.cancel)
+            if len(self.rows) >= MAX_DRAWS or not 0 < alpha <= 1:
+                self.failed = True
+                return
+            matrix = pdf.Matrix(ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f) * self.unrotate
+            self.rows.append(
+                dict(
+                    width=image.w,
+                    height=image.h,
+                    bbox=tuple(pdf.Rect(0, 0, 1, 1) * matrix),
+                    transform=tuple(matrix),
+                    alpha=alpha,
+                )
+            )
+        except Exception:
+            # Never propagate Python exceptions through a native device callback.
+            self.failed = True
+
+
+def _faint_images(page, rotation, positions, cancel):
+    device = _ImageGeometry(rotation, cancel)
+    cookie = m.FzCookie()
+    source = page.parent.this.fz_load_page(page.number)
+    m.fz_run_page_contents(source, device, m.FzMatrix(1, 0, 0, 1, 0, 0), cookie)
+    m.fz_close_device(device)
+    _check(cancel)
+    visible = [r for r in device.rows if r["alpha"] >= 0.5]
+    if (
+        device.failed
+        or cookie.errors()
+        or cookie.incomplete()
+        or len(visible) != len(positions)
+        or any(
+            a["width"] != b["width"]
+            or a["height"] != b["height"]
+            or max(abs(x - y) for x, y in zip(a["transform"], b["transform"], strict=True)) > 0.02
+            for a, b in zip(visible, positions, strict=True)
+        )
+    ):
+        raise ValueError("Cannot verify translucent image placement.")
+    return device.rows
 
 
 def _check(cancel):
@@ -101,10 +160,12 @@ def inspect(page, cancel=None):
                 raise ValueError("Too many image placements on this page.")
     _check(cancel)
     positions = page.get_image_info()
+    rotation = view_rotation(page)
+    if len(positions) < len(operations):
+        positions = _faint_images(page, rotation, positions, cancel)
     if len(positions) != len(operations):
         raise ValueError("Cannot match all image calls to the displayed page.")
     result = []
-    rotation = view_rotation(page)
     for op, info in zip(operations, positions, strict=True):
         width, height = info["width"], info["height"]
         if (str(width), str(height)) != tuple(
@@ -114,7 +175,7 @@ def inspect(page, cancel=None):
         rect = pdf.Rect(info["bbox"]) * rotation
         if not rect.is_valid or rect.is_empty or rect.is_infinite:
             raise ValueError("Unsupported image bounds.")
-        result.append(Draw(*op, tuple(rect), width, height))
+        result.append(Draw(*op, tuple(rect), width, height, tuple(info["transform"])))
     return result
 
 

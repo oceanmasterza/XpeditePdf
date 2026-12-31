@@ -280,3 +280,24 @@ def test_deferred_link_reply(shell, manual, monkeypatch, case):
         shell.tabs.setCurrentWidget(doc)
         wait(lambda: doc.ready and doc.index == 1)
         assert other.index == 0
+
+
+@pytest.mark.parametrize("flow", [False, True])
+def test_release_outside_link_cancels_navigation(shell, manual, flow):
+    (doc,) = shell.open_paths(manual)
+    ready(doc)
+    if flow:
+        doc.toggle_flow()
+        ready(doc)
+    doc.zoom_to(150)
+    ready(doc)
+    # The edge is exactly x=320 at two logical pixels per PDF point.
+    for start, end in ((319, 320), (320, 319)):
+        QTest.mousePress(doc.canvas, LEFT, CTRL, QPoint(start, 190))
+        QTest.mouseRelease(doc.canvas, LEFT, CTRL, QPoint(end, 190))
+        ready(doc)
+        assert doc.index == 0 and not doc.past_views
+    QTest.mousePress(doc.canvas, LEFT, CTRL, QPoint(318, 190))
+    QTest.mouseRelease(doc.canvas, LEFT, CTRL, QPoint(319, 190))
+    ready(doc)
+    assert doc.index == 1 and len(doc.past_views) == 1

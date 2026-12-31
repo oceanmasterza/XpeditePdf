@@ -34,3 +34,9 @@ Run with the environment in [the build instructions](../README.md). Run GUI chec
 
 During an overlapping UI Automation run, build/reflow-source2.log recorded a handled Windows 0x8001010d during Qt event processing. Offscreen build/reflow-source3.log passed 289 checks but logged the previously seen [0x80040155 printer construction diagnostic](PRINT_PREVIEW.md). These diagnostics are not clean desktop runs. Dark and light inspection with synthetic test values in build/reflow-ui-review-tatl16xj confirmed the line count, real PDF preview, legible warning and disabled Apply on overflow. See [local engine measurements](PERFORMANCE.md#paragraph-beside-vector-artwork).
 29 December 2026. An isolated native rerun passed 325 checks with no Windows diagnostics. Packaged 5ba5c7e passed the pier inspection exercise including independent rendering and text positions. See [package evidence](TEST_RESULTS.md).
+
+### Several internal links
+
+In Editor, select the entire paragraph and choose Replace. Review the destination beside each linked word or phrase. Keep each passage exactly once. They can change order or exchange lines. Preview keeps each phrase on one line and moves all clickable areas together. Use Tab to reach long instructions and Ctrl+End to read the last destinations.
+
+Editor checks the final positions together, so a link may take another link’s former place. If the final margins overlap, if a link covers unrelated words or if the same phrase occurs twice, change the wording or adjust the original rectangles in Edit page links. External actions and links spanning more than one line remain unsupported.

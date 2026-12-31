@@ -129,7 +129,7 @@ def _value(lines):
     return "\n".join(text)
 
 
-def extract(page, cancel):
+def extract(page, cancel, *, geometry=False):
     """Return complete text grids in unrotated, top-left page order, or [] if absent."""
     guard(cancel)
     # A page-only rotation copy may not carry the original structure tree.
@@ -166,6 +166,9 @@ def extract(page, cancel):
             for row in table.rows:
                 guard(cancel)
                 rows.append([_value(cell) for cell in row])
-            result.append(dict(box=list(table.box), rows=rows))
+            item = dict(box=list(table.box), rows=rows)
+            if geometry:
+                item["grid"] = [[list(cell) for cell in row] for row in grid]
+            result.append(item)
         guard(cancel)
         return sorted(result, key=lambda table: (table["box"][1], table["box"][0]))

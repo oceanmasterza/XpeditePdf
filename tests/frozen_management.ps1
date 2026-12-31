@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][int]$TestProcessId,
       [Parameter(Mandatory)][long]$StartMillis,
       [Parameter(Mandatory)][string]$Executable,
-      [Parameter(Mandatory)][ValidateSet('organise','assembly','manage','convert','save','collision','layers','orientation','dense','word','reflow')][string]$Phase)
+      [Parameter(Mandatory)][ValidateSet('organise','assembly','manage','convert','save','collision','layers','orientation','dense','word','reflow','aligned','linked','wordlink','phraselink','kerned','reopened','retarget','rowlines','rowblank','rowresize','tint','artpaint','imagepaint','showlayers','signature','resign','gauge','corner','guides','handle','endpoint','group','bindpaths','raisegroup','shiftgroup','releasepaths')][string]$Phase)
 $ErrorActionPreference = 'Stop'
 $dense = $Phase -eq 'dense'
 $Fixture = if ($dense) { 'survey.pdf' } else { 'Packet.pdf' }
@@ -27,7 +27,7 @@ if ($folder -ne $env:LOCALAPPDATA -or $folder -ne $env:TEMP -or
     [IO.Path]::GetFileName($folder) -cne 'profile' -or
     [IO.Path]::GetFileName($Executable) -ne 'Editor.exe' -or
     -not [IO.File]::Exists($source) -or
-    (-not $dense -and $Phase -notin @('orientation','word','reflow') -and -not [IO.File]::Exists($appendix))) {
+    (-not $dense -and $Phase -notin @('orientation','word','reflow','aligned','linked','wordlink','phraselink','kerned','reopened','retarget','rowlines','rowblank','rowresize','tint','artpaint','imagepaint','showlayers','signature','resign','gauge','corner','guides','handle','endpoint','group','bindpaths','raisegroup','shiftgroup','releasepaths') -and -not [IO.File]::Exists($appendix))) {
     throw 'Unexpected process, fixture or profile'
 }
 # Shared PID/start-time guard, UIA lookup, buttons and filename picker.
@@ -194,6 +194,34 @@ function Export-SuiteFormat([string]$Format,[string]$Name) {
     Save-SuiteFile "Packet - export.$($Format.ToLowerInvariant())" $Name
 }
 
+function Send-StyleKey($Control, [int]$Key) {
+    $dlg = Get-FormDialogWindow $Control 'Replace text'
+    if ($target.HasExited -or !$Control.Current.HasKeyboardFocus -or
+        ![ManagementDialog]::MenuKey($dlg.Current.NativeWindowHandle, $TestProcessId, $Key)) {
+        throw "Missing verified focus for style key $Key"
+    }
+    Start-Sleep -Milliseconds 150
+}
+function Set-StyleFocus($Control, [string]$Caption='Replace text') {
+    $dlg = Get-FormDialogWindow $Control $Caption
+    $Control.SetFocus()
+    Start-Sleep -Milliseconds 200
+    for ($i=0; $i -lt 18 -and !$Control.Current.HasKeyboardFocus; $i++) {
+        if ($target.HasExited -or ![ManagementDialog]::MenuKey($dlg.Current.NativeWindowHandle,$TestProcessId,9)) {
+            throw "Lost $Caption dialog"
+        }
+        Start-Sleep -Milliseconds 130
+    }
+    if (!$Control.Current.HasKeyboardFocus) { throw "Missing focus in $Caption" }
+}
+function Get-StyleGap($Field, [int]$Index, [string]$Pair) {
+    Set-StyleFocus $Field
+    Send-StyleKey $Field 36
+    for ($i=0; $i -lt $Index; $i++) { Send-StyleKey $Field 39 }
+    $gap = Wait-SuiteElement "Kerning in points between $($Pair[0]) and $($Pair[1]) at $Index" -Edit
+    return $gap.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+}
+
 function Confirm-SuiteDirty {
     $null = Wait-SuiteElement "* $title"
     $null = Wait-SuiteElement 'Unsaved changes'
@@ -202,7 +230,7 @@ function Confirm-SuiteDirty {
     Confirm-SuitePage '4'
 }
 
-if ($Phase -in @('organise','assembly','manage','collision','layers','orientation','dense','word','reflow')) {
+if ($Phase -in @('organise','assembly','manage','collision','layers','orientation','dense','word','reflow','aligned','linked','wordlink','phraselink','kerned','reopened','retarget','rowlines','rowblank','rowresize','tint','artpaint','imagepaint','showlayers','signature','resign','gauge','corner','guides','handle','endpoint','group','bindpaths','raisegroup','shiftgroup','releasepaths')) {
     $null = Wait-SuiteElement $title
     $details = Wait-SuiteElement 'Original preserved'
     $null = Wait-SuiteElement 'Rotate clockwise   Ctrl+R'
@@ -228,10 +256,255 @@ if ($dense) {
     Set-SuiteRange -Pdf
     Save-SuiteFile 'survey - export.pdf' 'Range.pdf'
     Confirm-SuitePage '1'
-} elseif ($Phase -eq 'reflow') {
+} elseif ($Phase -in @('retarget','rowlines','rowblank','rowresize','tint','artpaint','imagepaint','showlayers')) {
+    Confirm-SuitePage '1'
+    . (Join-Path $PSScriptRoot 'frozen_layout.ps1')
+    $null = Wait-SuiteElement 'Unsaved changes'
+    Invoke-SuiteButton 'Undo   Ctrl+Z'
+    $null = Wait-SuiteElement 'Original preserved'
+    Invoke-SuiteButton 'Redo   Ctrl+Y'
+    $null = Wait-SuiteElement 'Unsaved changes'
+    Invoke-SuiteButton 'Save a new PDF   Ctrl+Shift+S'
+    Save-SuiteFile 'Packet - edited.pdf' 'Combined.pdf'
+    Confirm-SuitePage '1'
+} elseif ($Phase -in @('signature','resign')) {
+    Confirm-SuitePage '1'
+    $caption = 'Add visual signature'
+    $notice = 'Visual signature only. Editable PDF ink provides no certificate or identity verification.'
+    $attempts = if ($Phase -eq 'signature') { 2 } else { 1 }
+    for ($attempt=1; $attempt -le $attempts; $attempt++) {
+        Invoke-SuiteMenu "$caption$([char]0x2026)"
+        $null = Wait-SuiteElement $notice
+        $pad = Wait-SuiteElement 'Signature pad'
+        $dlg = Get-FormDialogWindow $pad $caption
+        Set-StyleFocus $pad $caption
+        # Synthetic right angle using dialog-local keys. Never use a person's handwriting.
+        foreach ($key in (@(32) + (@(39)*16) + (@(38)*12) + @(32))) {
+            if ($target.HasExited -or !$pad.Current.HasKeyboardFocus -or
+                ![ManagementDialog]::MenuKey($dlg.Current.NativeWindowHandle,$TestProcessId,$key)) {
+                throw 'Lost focus on signature pad'
+            }
+            Start-Sleep -Milliseconds 75
+        }
+        $null = Wait-SuiteElement 'Add signature'
+        if ($attempt -lt $attempts) {
+            Invoke-SuiteButton 'Cancel'
+            $null = Wait-SuiteElement 'Original preserved'
+            if ([IO.Directory]::Exists($journal) -and [IO.Directory]::GetFileSystemEntries($journal).Length) {
+                throw 'Cancelled signature created recovery data'
+            }
+        }
+    }
+    Invoke-SuiteButton 'Undo stroke'
+    Invoke-SuiteButton 'Redo stroke'
+    $spinner = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Spinner)
+    $fields = @{}
+    foreach ($spin in $dlg.FindAll($descendants,$spinner)) {
+        if ($spin.Current.ProcessId -ne $TestProcessId) { throw 'Unowned signature field' }
+        $fields[$spin.Current.Name] = $spin.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    }
+    $width,$left,$top = if ($Phase -eq 'signature') { 184,100,95 } else { 148,320,280 }
+    $fields['Box width (pt)'].SetValue($width)
+    $fields['Left (pt)'].SetValue($left)
+    $fields['Top (pt)'].SetValue($top)
+    Invoke-SuiteButton 'Add signature'
+    $null = Wait-SuiteElement 'Unsaved changes'
+    Invoke-SuiteButton 'Undo   Ctrl+Z'
+    $null = Wait-SuiteElement 'Original preserved'
+    Invoke-SuiteButton 'Redo   Ctrl+Y'
+    $null = Wait-SuiteElement 'Unsaved changes'
+    Invoke-SuiteButton 'Save a new PDF   Ctrl+Shift+S'
+    Save-SuiteFile 'Packet - edited.pdf' 'Combined.pdf'
+    Confirm-SuitePage '1'
+} elseif ($Phase -in @('gauge','corner','guides','handle','endpoint','group','bindpaths','raisegroup','shiftgroup','releasepaths')) {
+    Confirm-SuitePage '1'
+    Invoke-SuiteMenu "Edit vector path$([char]0x2026)"
+    $list = Wait-SuiteElement 'Vector paths in paint order'
+    $previewText = 'Preview of the edited page.'
+    if ($Phase -in @('bindpaths','raisegroup','shiftgroup','releasepaths')) {
+        $dlg = Get-FormDialogWindow $list 'Edit vector path'
+        if ($Phase -eq 'bindpaths') {
+            $second = Wait-SuiteElement "2   $([char]0xb7)   Filled shape"
+            $second.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).AddToSelection()
+        } elseif ($Phase -eq 'raisegroup') {
+            $null = Wait-SuiteElement "1   $([char]0xb7)   Group of 2 paths"
+        } else {
+            $member = Wait-SuiteElement "2   $([char]0xb7)   Group of 2 paths"
+            $member.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        }
+        $null = Wait-SuiteElement '2 selected. The outline shows the proposed position.'
+        if ($Phase -eq 'raisegroup') {
+            $combo = Wait-SuiteElement 'Path stacking order'
+            Set-StyleFocus $combo 'Edit vector path'
+            # First Down selects Bring forward. The third selects Bring to front.
+            foreach ($key in @(40,40,40)) {
+                if ($target.HasExited -or !$combo.Current.HasKeyboardFocus -or
+                    ![ManagementDialog]::MenuKey($dlg.Current.NativeWindowHandle,$TestProcessId,$key)) {
+                    throw 'Lost stacking control focus'
+                }
+                Start-Sleep -Milliseconds 150
+            }
+            $null = Wait-SuiteElement 'Preview the new stacking order before applying.'
+        } elseif ($Phase -eq 'shiftgroup') {
+            $spinner = [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [System.Windows.Automation.ControlType]::Spinner)
+            $field = $dlg.FindFirst($descendants,$spinner)
+            if ($field.Current.Name -cne 'Right (pt)' -or $field.Current.ProcessId -ne $TestProcessId) {
+                throw 'Missing horizontal movement control'
+            }
+            $field.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).SetValue(12)
+        } else {
+            $action = if ($Phase -eq 'bindpaths') { 'Group' } else { 'Ungroup' }
+            $check = Wait-SuiteElement $action
+            $check.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+            $previewText = "$action 2 paths. Appearance verified."
+        }
+    } else {
+        if ($Phase -eq 'group') {
+            $item = Wait-SuiteElement "2   $([char]0xb7)   Filled shape"
+            $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).AddToSelection()
+            $null = Wait-SuiteElement '2 selected. The outline shows the proposed position.'
+        }
+        $curve = $Phase -in @('handle','endpoint')
+        if ($Phase -eq 'gauge' -or $curve) {
+            $dlg = Get-FormDialogWindow $list 'Edit vector path'
+            $list.SetFocus()
+            Start-Sleep -Milliseconds 250
+            # The gauge precedes seven ticks and the footer rule.
+            # The first wave follows the ten filled shapes.
+            $keys = if ($curve) { @(36) + (@(40)*10) } else { @(35) + (@(38)*8) }
+            foreach ($key in $keys) {
+                if ($target.HasExited -or !$list.Current.HasKeyboardFocus -or
+                    ![ManagementDialog]::MenuKey($dlg.Current.NativeWindowHandle,$TestProcessId,$key)) {
+                    throw 'Lost focus on the path list'
+                }
+                Start-Sleep -Milliseconds 150
+            }
+            Write-Output "Selected path for $Phase"
+        }
+        if ($Phase -eq 'corner' -or $curve) {
+            $check = Wait-SuiteElement 'Edit points'
+            $check.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+            $null = Wait-SuiteElement 'The highlighted point will move.'
+        }
+        $dlg = Get-FormDialogWindow $list 'Edit vector path'
+        $spinner = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::Spinner)
+        $field = $dlg.FindFirst($descendants,$spinner)
+        if ($field.Current.Name -cne 'Right (pt)' -or $field.Current.ProcessId -ne $TestProcessId) {
+            throw 'Missing horizontal movement control'
+        }
+        $number = $field.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+        $number.SetValue(600)
+        Invoke-SuiteButton 'Preview'
+        $null = Wait-SuiteElement 'Keep the complete path within the visible page.'
+        if ($Phase -in @('guides','group') -or $curve) {
+            $number.SetValue(0)
+            $values = @{}
+            foreach ($spin in $dlg.FindAll($descendants,$spinner)) {
+                if ($spin.Current.ProcessId -ne $TestProcessId) { throw 'Unowned spinner' }
+                $values[$spin.Current.Name] = $spin.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+            }
+            if ($Phase -eq 'group') {
+                $startX,$startY,$dx,$dy = 39,32,30,59
+                $vertical,$horizontal = '62','84'
+            } elseif ($Phase -eq 'handle') {
+                $startX,$startY,$dx,$dy = 290,248,-6,-13
+                $vertical,$horizontal = '284','235'
+            } elseif ($Phase -eq 'endpoint') {
+                $startX,$startY,$dx,$dy = 310,259,5,9
+                $vertical,$horizontal = '315','268'
+            } else {
+                $ratio = Wait-SuiteElement 'Keep proportions'
+                $ratio.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+                $values['Width (%)'].SetValue(200)
+                $values['Height (%)'].SetValue(50)
+                $values["Clockwise ($([char]0xb0))"].SetValue(90)
+                $startX,$startY,$dx,$dy = 39,32,30.25,55.5
+                $vertical,$horizontal = '65.75, 480','73.5'
+            }
+            Invoke-SuiteButton "Custom guides$([char]0x2026)"
+            $v = Wait-SuiteElement 'Vertical from left' -Edit
+            $h = Wait-SuiteElement 'Horizontal from top' -Edit
+            $v.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($vertical)
+            $h.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('387')
+            Invoke-SuiteButton 'Set guides'
+            $null = Wait-SuiteElement 'Keep positions between 0 and 386.00 pt.'
+            $h.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($horizontal)
+            Invoke-SuiteButton 'Set guides'
+            $canvas = Wait-SuiteElement 'Page vector paths'
+            $box = $canvas.Current.BoundingRectangle
+            $scale = [Math]::Min(($box.Width-20)/540,($box.Height-20)/386)
+            if ($target.HasExited -or $scale -lt 0.5 -or $scale -gt 2) { throw 'Unexpected artwork viewport' }
+            $x = $box.Left + $box.Width/2 + ($startX-270)*$scale
+            $y = $box.Top + $box.Height/2 + ($startY-193)*$scale
+            [ManagementDialog]::VectorDrag($dlg.Current.NativeWindowHandle,$TestProcessId,$x,$y,($x+$dx*$scale+2),($y+$dy*$scale-2))
+            Write-Output "Guide offsets $($number.Current.Value), $($values['Down (pt)'].Current.Value)"
+            if ($number.Current.Value -ne $dx -or $values['Down (pt)'].Current.Value -ne $dy) {
+                throw 'Unexpected snapped coordinates'
+            }
+        } else {
+            $number.SetValue('8')
+        }
+    }
+    Invoke-SuiteButton 'Preview'
+    $null = Wait-SuiteElement $previewText
+    Invoke-SuiteButton 'Show original'
+    $null = Wait-SuiteElement 'Preview'
+    Invoke-SuiteButton 'Preview'
+    $null = Wait-SuiteElement $previewText
+    Invoke-SuiteButton 'Apply'
+    $null = Wait-SuiteElement 'Unsaved changes'
+    Invoke-SuiteButton 'Undo   Ctrl+Z'
+    $null = Wait-SuiteElement 'Original preserved'
+    Invoke-SuiteButton 'Redo   Ctrl+Y'
+    $null = Wait-SuiteElement 'Unsaved changes'
+    Invoke-SuiteButton 'Save a new PDF   Ctrl+Shift+S'
+    Save-SuiteFile 'Packet - edited.pdf' 'Combined.pdf'
+    Confirm-SuitePage '1'
+} elseif ($Phase -in @('kerned','reopened')) {
+    Confirm-SuitePage '1'
+    Invoke-SuiteButton 'Find text   Ctrl+F'
+    Find-SuiteWord 'October' '1 match'
+    Invoke-SuiteButton 'Select match'
+    Invoke-SuiteButton 'Replace text'
+    $field = Wait-SuiteElement 'Replacement text' -Edit
+    $pattern = [System.Windows.Automation.ValuePattern]::Pattern
+    if ($field.GetCurrentPattern($pattern).Current.Value -cne 'October') { throw 'Unexpected selected word' }
+    $first = Get-StyleGap $field 1 'Oc'
+    if ($Phase -eq 'kerned') {
+        if ($first.Current.Value -ne '0') { throw 'Unexpected original kerning' }
+        $first.SetValue('-0.5')
+        $second = Get-StyleGap $field 4 'ob'
+        $second.SetValue('0.5')
+    } else {
+        if ($first.Current.Value -ne '-0.5') { throw 'First gap was not saved' }
+        $second = Get-StyleGap $field 4 'ob'
+        if ($second.Current.Value -ne '0.5') { throw 'Second gap was not saved' }
+        Invoke-SuiteButton 'Clear all kerning adjustments'
+    }
+    Invoke-SuiteButton 'Preview'
+    $null = Wait-SuiteElement 'Preview of the edited PDF area'
+    $null = Wait-SuiteElement 'Original size retained.'
+    Invoke-SuiteButton 'Apply'
+    $null = Wait-SuiteElement 'Unsaved changes'
+    Invoke-SuiteButton 'Undo   Ctrl+Z'
+    $null = Wait-SuiteElement 'Original preserved'
+    Invoke-SuiteButton 'Redo   Ctrl+Y'
+    $null = Wait-SuiteElement 'Unsaved changes'
+    Invoke-SuiteButton 'Save a new PDF   Ctrl+Shift+S'
+    Save-SuiteFile 'Packet - edited.pdf' 'Combined.pdf'
+    Confirm-SuitePage '1'
+} elseif ($Phase -in @('reflow','aligned','linked','wordlink','phraselink')) {
     Confirm-SuitePage '1'
     $original = 'Check the pier. Record the tide levels. File it.'
     $revised = 'Inspect the west pier before next high tide, then log all readings.'
+    if ($Phase -eq 'phraselink') { $revised = 'Record pier positions Read pier and file the tide readings.' }
+    if ($Phase -eq 'wordlink') { $revised = 'Inspect tide levels at the west pier then log all readings.' }
     Invoke-SuiteButton 'Find text   Ctrl+F'
     Find-SuiteWord $original '3 highlights'
     Invoke-SuiteButton 'Select match'
@@ -249,17 +522,40 @@ if ($dense) {
     }
     Write-Output 'Confirmed inline overflow refusal'
     $value.SetValue($revised)
+    if ($Phase -in @('aligned','linked','wordlink','phraselink')) {
+        $combo = Wait-SuiteElement 'Paragraph alignment'
+        if ($combo.GetCurrentPattern($pattern).Current.Value -ne 'Left') { throw 'Expected left alignment' }
+        Set-StyleFocus $combo
+        Send-StyleKey $combo 40
+        if ($combo.GetCurrentPattern($pattern).Current.Value -ne 'Center') { throw 'Expected center alignment' }
+        $height = (Wait-SuiteElement 'Line height in points' -Edit).GetCurrentPattern($pattern)
+        if ($height.Current.Value -ne '24') { throw 'Expected 24 pt baselines' }
+        $height.SetValue('27')
+    }
     Invoke-SuiteButton 'Preview'
     $null = Wait-SuiteElement 'Preview of the edited PDF area'
-    $null = Wait-SuiteElement 'Review the line breaks before applying.'
     $dot = [char]0x00B7
-    $null = Wait-SuiteElement "Page detail   $dot   Helvetica   $dot   14 pt   $dot   3 of 3 lines"
+    $face = if ($Phase -eq 'phraselink') { 'BitstreamVeraSans-Roman' } else { 'Helvetica' }
+    $detail = "Page detail   $dot   $face   $dot   14 pt   $dot   3 of 3 lines"
+    if ($Phase -in @('aligned','linked','wordlink','phraselink')) {
+        $null = Wait-SuiteElement 'Review the baselines and surrounding artwork.'
+        $detail += "   $dot   Center aligned   $dot   27 pt line height"
+    } else {
+        $null = Wait-SuiteElement 'Review the line breaks before applying.'
+    }
+    $null = Wait-SuiteElement $detail
     Invoke-SuiteButton 'Apply'
     $null = Wait-SuiteElement 'Unsaved changes'
     Invoke-SuiteButton 'Replace text'
     $field = Wait-SuiteElement 'Replacement paragraph' -Edit
     if ($field.GetCurrentPattern($pattern).Current.Value -cne $revised) {
         throw 'New paragraph did not remain selected'
+    }
+    if ($Phase -in @('aligned','linked','wordlink','phraselink')) {
+        $combo = Wait-SuiteElement 'Paragraph alignment'
+        $height = Wait-SuiteElement 'Line height in points' -Edit
+        if ($combo.GetCurrentPattern($pattern).Current.Value -ne 'Center' -or
+            $height.GetCurrentPattern($pattern).Current.Value -ne '27') { throw 'Paragraph settings changed' }
     }
     Invoke-SuiteButton 'Cancel'
     Invoke-SuiteButton 'Undo   Ctrl+Z'
@@ -419,7 +715,7 @@ if ($dense) {
     Invoke-SuiteButton 'Save a new PDF   Ctrl+Shift+S'
     Save-SuiteFile 'Packet - edited.pdf' 'Combined.pdf'
 }
-if ($Phase -in @('organise','assembly','save','collision','layers','orientation','dense','word','reflow')) {
+if ($Phase -in @('organise','assembly','save','collision','layers','orientation','dense','word','reflow','aligned','linked','wordlink','phraselink','kerned','reopened','retarget','rowlines','rowblank','rowresize','tint','artpaint','imagepaint','showlayers','signature','resign','gauge','corner','guides','handle','endpoint','group','bindpaths','raisegroup','shiftgroup','releasepaths')) {
     $null = Wait-SuiteElement 'Original preserved'
     $null = Wait-SuiteElement $title
     if ([IO.Directory]::Exists($journal) -and [IO.Directory]::GetFileSystemEntries($journal).Length) { throw 'Recovery folder not cleared' }

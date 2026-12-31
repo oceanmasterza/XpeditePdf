@@ -1,4 +1,4 @@
-"""Opt-in packaged Reader UI Automation for a checkbox and optional form choices."""
+"""Opt-in packaged Windows UI Automation for a checkbox and optional form choices."""
 
 import argparse
 import json
@@ -254,11 +254,13 @@ def verify_copy(original, candidate, *, radio=False, dropdown=False, text=False)
     return actual
 
 
-def automate(app, gui, profile, *, radio=False, dropdown=False, text=False, handoff=False):
+def automate(
+    app, gui, profile, *, radio=False, dropdown=False, text=False, handoff=False, exchange=False
+):
     shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     log = profile.parent / "checkboxes.log"
     toolbar = handoff and os.getenv("ASTRA_TOOLBAR_LAYOUT") == "1"
-    require(gui.is_running(), "The owned Reader exited before inspection")
+    require(gui.is_running(), "The owned application exited before inspection")
     with log.open("xb") as output:
         subprocess.run(
             [
@@ -277,12 +279,14 @@ def automate(app, gui, profile, *, radio=False, dropdown=False, text=False, hand
                 *(["-Dropdown"] if dropdown else []),
                 *(["-Text"] if text else []),
                 *(["-Handoff"] if handoff else []),
+                *(["-Exchange"] if exchange else []),
+                *(["-Editor"] if app.name == "Editor.exe" else []),
             ],
             cwd=profile,
             env=isolated_environment(profile),
             stdout=output,
             stderr=subprocess.STDOUT,
-            timeout=150 if toolbar else 110,
+            timeout=250 if exchange else 150 if toolbar else 110,
             check=True,
         )
     marker = b"Confirmed radio export" if radio else b"Confirmed checkbox export"
@@ -295,6 +299,26 @@ def automate(app, gui, profile, *, radio=False, dropdown=False, text=False, hand
             b"Confirmed four unsaved choices across both mode changes and pages"
             in log.read_bytes(),
             "Missing draft handoff",
+        )
+    if exchange:
+        require(log.read_bytes().count(b"Verified JSON round trip") == 2, "Missing JSON review")
+        original, changed = [
+            json.loads((profile / name).read_bytes()) for name in ("Original.json", "Changed.json")
+        ]
+        require(
+            original["format"] == changed["format"] == "XpeditePdf.form.v1"
+            and original["layout"] == changed["layout"],
+            "Wrong JSON form schema",
+        )
+        a, b = original["fields"], changed["fields"]
+        require(
+            len(a) == 6
+            and a.keys() == b.keys()
+            and {k for k in a if a[k] != b[k]} == {"borrower", "equipment", "case_included", "desk"}
+            and a["borrower"] == "Sam Rivera"
+            and b["borrower"] == "Morgan Lee"
+            and b["equipment"] == "Range pole",
+            "Unexpected JSON values",
         )
     if toolbar:
         from apps.toolbars import defaults
@@ -310,7 +334,18 @@ def automate(app, gui, profile, *, radio=False, dropdown=False, text=False, hand
     require(marker in log.read_bytes(), "Incomplete UI Automation log")
 
 
-def run(bundle, folder, report, *, radio=False, dropdown=False, text=False, handoff=False):
+def run(
+    bundle,
+    folder,
+    report,
+    *,
+    radio=False,
+    dropdown=False,
+    text=False,
+    handoff=False,
+    exchange=False,
+    start_editor=False,
+):
     reference = os.environ.get("ASTRA_FORM_REFERENCE")
     if reference:
         from tests.frozen_bridge import installed_files
@@ -319,8 +354,9 @@ def run(bundle, folder, report, *, radio=False, dropdown=False, text=False, hand
         report["installed"] = True
     else:
         files = check_folder(bundle)
-    app = bundle / "Reader.exe"
-    report.update(reader_sha256=files[app.name], files_verified=len(files))
+    app = bundle / ("Editor.exe" if start_editor else "Reader.exe")
+    report[app.stem.lower() + "_sha256"] = files[app.name]
+    report["files_verified"] = len(files)
     profile = folder / "profile"
     profile.mkdir()
     source = profile / "Equipment.pdf"
@@ -332,9 +368,18 @@ def run(bundle, folder, report, *, radio=False, dropdown=False, text=False, hand
     with lock_source(source):
         stamp = identity(source)
         report["source_sha256"] = digest(source)
-        with editor(app, source, report, "reader") as (process, gui, _):
-            automate(app, gui, profile, radio=radio, dropdown=dropdown, text=text, handoff=handoff)
-            require(process.wait(timeout=10) == 0, "Reader did not exit normally")
+        with editor(app, source, report, app.stem.lower()) as (process, gui, _):
+            automate(
+                app,
+                gui,
+                profile,
+                radio=radio,
+                dropdown=dropdown,
+                text=text,
+                handoff=handoff,
+                exchange=exchange,
+            )
+            require(process.wait(timeout=10) == 0, "Application did not exit normally")
         require(identity(source) == stamp and source.read_bytes() == original, "Source changed")
     report["phase"] = "verify copy"
     recovery = profile / "PDFToRuleThemAll/Recovery"
@@ -377,7 +422,15 @@ def main():
         help="Switch between Reader and Editor with all four changes before saving.",
     )
     cli.add_argument("--fixtures-only", action="store_true", help="No desktop or process test.")
+    cli.add_argument(
+        "--exchange", action="store_true", help="Exercise JSON in both modes during handoff."
+    )
+    cli.add_argument("--editor", action="store_true", help="Start the JSON handoff in Editor.")
     args = cli.parse_args()
+    if args.editor and not args.exchange:
+        cli.error("--editor requires --exchange")
+    if args.exchange and not args.handoff:
+        cli.error("--exchange requires --handoff")
     if args.dropdown and not args.radio:
         cli.error("--dropdown requires --radio")
     if args.text and not args.dropdown:
@@ -409,6 +462,8 @@ def main():
         report["text"] = True
     if args.handoff:
         report["handoff"] = True
+    if args.exchange:
+        report["exchange"] = True
     try:
         run(
             args.bundle.resolve(strict=True),
@@ -418,6 +473,8 @@ def main():
             dropdown=args.dropdown,
             text=args.text,
             handoff=args.handoff,
+            exchange=args.exchange,
+            start_editor=args.editor,
         )
     except BaseException as error:
         report.update(error=type(error).__name__, detail=str(error))
@@ -429,7 +486,7 @@ def main():
         action = "one checkbox, one radio and one dropdown change"
     if args.text:
         action = "one checkbox, one radio, one dropdown and one text change"
-    print(f"Verified {action}, both pages, unchanged original and clean Reader exit.")
+    print(f"Verified {action}, both pages, unchanged original and clean application exit.")
 
 
 if __name__ == "__main__":

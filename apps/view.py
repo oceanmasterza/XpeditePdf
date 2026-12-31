@@ -12,7 +12,7 @@ class Canvas(QWidget):
     pan = Signal(int, int)
     activated = Signal()
     note_requested = Signal(float, float)
-    link_requested = Signal(int, float, float)
+    link_requested = Signal(int, float, float, float, float)
 
     def __init__(self):
         super().__init__()
@@ -166,7 +166,8 @@ class Canvas(QWidget):
                 and (event.position() - start).manhattanLength() < 5
             ):
                 point = start / self.scale
-                self.link_requested.emit(self.data["index"], point.x(), point.y())
+                end = event.position() / self.scale
+                self.link_requested.emit(self.data["index"], point.x(), point.y(), end.x(), end.y())
             return
         if event.button() == Qt.MouseButton.MiddleButton:
             self.mouseMoveEvent(event)

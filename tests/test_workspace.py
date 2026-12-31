@@ -41,6 +41,34 @@ def ready(*docs):
     wait(lambda: all(doc.ready and doc.path and not doc.busy for doc in docs))
 
 
+@pytest.mark.parametrize("flow", [False, True])
+def test_background_tab_releases_old_previews(shell, source, flow):
+    a, b = shell.open_paths([source, source])
+    ready(a)
+    if flow:
+        a.toggle_flow()
+        ready(a)
+    for zoom in (100, 125, 150):
+        a.zoom_to(zoom)
+        ready(a)
+    frame = a.canvas.data["image"].cacheKey()
+    position = a.index, a.zoom
+    visible = {a.key}
+    if flow:
+        visible.update(a.flow.key_for(i) for i, page in a.flow.pages.items() if page.data)
+    assert set(a.cache) - visible
+    before = sum(item["image"].sizeInBytes() for item in a.cache.values())
+    shell.tabs.setCurrentWidget(b)
+    ready(b)
+    after = sum(item["image"].sizeInBytes() for item in a.cache.values())
+    assert after < before
+    assert a.key in a.cache and set(a.cache) <= visible
+    shell.tabs.setCurrentWidget(a)
+    ready(a)
+    assert (a.index, a.zoom) == position
+    assert a.canvas.data["image"].cacheKey() == frame
+
+
 @pytest.mark.parametrize("editor", [False, True])
 def test_new_workspace_ready_before_first_show(shell, editor):
     # Deferred styling must finish synchronously after tab insertion.
@@ -655,3 +683,128 @@ def test_form_draft_belongs_to_one_tab(shell, tmp_path, monkeypatch):
     assert not shell.tabs.tabText(0).startswith("* ")
     assert not a.switch.isEnabled()
     assert path.read_bytes() == original
+
+
+def test_parked_scan_releases_worker_cache(shell, source, tmp_path):
+    from io import BytesIO
+
+    import psutil
+    import pymupdf as pdf
+    from PIL import Image, ImageDraw
+
+    scan = tmp_path / "ledger.pdf"
+    image = Image.new("RGB", (3000, 4000), "white")
+    draw = ImageDraw.Draw(image)
+    for i in range(80):
+        draw.rectangle((30, i * 50, 2900, i * 50 + 18), fill=(i, 200 - i, 100))
+    raw = BytesIO()
+    image.save(raw, format="PNG")
+    image.close()
+    with pdf.open() as doc:
+        page = doc.new_page(width=600, height=800)
+        page.insert_image(page.rect, stream=raw.getvalue())
+        doc.save(scan)
+    a, b = shell.open_paths([scan, source])
+    ready(a)
+    worker = psutil.Process(a.bridge.proc.pid)
+    for zoom in (120, 144, 173, 207):
+        a.zoom_to(zoom)
+        ready(a)
+    wait(lambda: not a.bridge.current and not a.bridge.queue)
+    before = worker.memory_info()
+    frame = a.canvas.data["image"].copy()
+    shell.tabs.setCurrentWidget(b)
+    ready(b)
+    wait(lambda: not a.navigation.park_timer.isActive() and not a.bridge.current)
+    assert a.bridge.active == "release_render_cache" and worker.is_running()
+    after = worker.memory_info()
+    print("Worker RSS", before.rss, after.rss, "private", before.private, after.private)
+    shell.tabs.setCurrentWidget(a)
+    ready(a)
+    assert a.canvas.data["image"] == frame
+    a.cache.clear()
+    a.render()
+    ready(a)
+    assert a.canvas.data["image"] == frame and worker.is_running()
+
+
+def test_quick_tab_return_cancels_worker_trim(shell, source):
+    a, b = shell.open_paths([source, source])
+    ready(a)
+    shell.tabs.setCurrentWidget(b)
+    assert a.navigation.park_timer.isActive()
+    shell.tabs.setCurrentWidget(a)
+    assert not a.navigation.park_timer.isActive()
+    assert a.ready
+
+
+@pytest.mark.parametrize("during", ["open", "render", "job"])
+@pytest.mark.parametrize("early", [False, True])
+def test_worker_trim_after_parked_work_finishes(shell, source, during, monkeypatch, early):
+    a, b = shell.open_paths([source, source])
+    calls = []
+    submit = a.bridge.submit
+
+    def record(action, callback, **kw):
+        if action == "release_render_cache":
+            calls.append((a.ready, a.busy, shell.current() is a))
+        return submit(action, callback, **kw)
+
+    monkeypatch.setattr(a.bridge, "submit", record)
+    if during != "open":
+        ready(a)
+        wait(lambda: not a.bridge.current and not a.bridge.queue)
+        if during == "render":
+            a.zoom_to(173)
+        else:
+            a.job("outline", lambda _: None, "Reading outline")
+    assert a.bridge.current or a.bridge.queue
+    shell.tabs.setCurrentWidget(b)
+    # Simulate a slow response by expiring the delay before Qt can dispatch it.
+    assert a.navigation.park_timer.isActive()
+    a.navigation.park_timer.stop()
+    a.navigation._release_render_cache()
+    assert not calls and a.navigation.awaiting_idle
+    if early:
+        shell.tabs.setCurrentWidget(a)
+        assert not a.navigation.awaiting_idle
+    ready(a, b)
+    wait(lambda: not a.bridge.current and not a.bridge.queue)
+    QTest.qWait(100)
+    assert calls == ([] if early else [(True, False, False)])
+    shell.tabs.setCurrentWidget(a)
+    ready(a)
+    assert not a.state["dirty"]
+
+
+def test_rapid_portfolio(shell, source, monkeypatch):
+    monkeypatch.setattr("apps.navigation.PARK_DELAY_MS", 30000)
+    docs = shell.open_paths([source] * 6)
+    frames = []
+    calls = []
+    for i, doc in enumerate(docs):
+        shell.tabs.setCurrentWidget(doc)
+        ready(doc)
+        doc.zoom_to(110 + i * 5)
+        ready(doc)
+        frames.append((doc.bridge.proc.pid, doc.zoom, doc.canvas.data["image"].copy()))
+
+        def record(action, callback, submit=doc.bridge.submit, tab=doc, **kw):
+            if action == "release_render_cache":
+                calls.append((tab, shell.current() is tab))
+            return submit(action, callback, **kw)
+
+        monkeypatch.setattr(doc.bridge, "submit", record)
+    assert len({item[0] for item in frames}) == len(docs)
+    monkeypatch.setattr("apps.navigation.PARK_DELAY_MS", 1500)
+    for doc in docs * 4:
+        shell.tabs.setCurrentWidget(doc)
+        QTest.qWait(5)
+    assert not calls
+    wait(lambda: len(calls) >= len(docs) - 1)
+    wait(lambda: all(not d.bridge.current and not d.bridge.queue for d in docs))
+    assert len(calls) == 5
+    assert {tab for tab, active in calls if not active} == set(docs[:-1])
+    for doc, frame in zip(docs, frames, strict=True):
+        shell.tabs.setCurrentWidget(doc)
+        assert (doc.bridge.proc.pid, doc.zoom, doc.canvas.data["image"]) == frame

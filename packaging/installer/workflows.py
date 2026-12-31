@@ -22,6 +22,7 @@ def workflows(
     review_only=False,
     comment_review=False,
     page_links=False,
+    offline_help=False,
     batch_review=False,
     resume_review=False,
     flow_review=False,
@@ -90,6 +91,18 @@ def workflows(
     if samples:
         cases.append(("tiled scans", "--tiled-scans", "--samples", str(samples)))
     total = len(cases)
+    if offline_help:
+        print(f"Testing {label} / offline help", flush=True)
+        args = ["--bundle", str(bundle)]
+        if reference:
+            args.extend(["--installed-reference", str(reference)])
+        subprocess.run(
+            [sys.executable, "-m", "tests.frozen_help", *args],
+            check=True,
+            timeout=120,
+            cwd=ROOT,
+        )
+        total += 2
     if page_links:
         print(f"Testing {label} / internal links and reading history", flush=True)
         subprocess.run(
@@ -332,7 +345,10 @@ def main():
     parser.add_argument(
         "--books", action="store_true", help="Add EPUB and HTML round trips to --opendocument."
     )
+    parser.add_argument("--offline-help", action="store_true", help="Check F1 in both apps.")
     args = parser.parse_args()
+    if args.offline_help and (not args.checkpoint or args.review_only):
+        parser.error("--offline-help requires a full checkpoint run")
     if args.books:
         args.opendocument = True
     if args.opendocument:
@@ -405,6 +421,7 @@ def main():
             review_only=args.review_only,
             comment_review=args.comment_review,
             page_links=args.page_links,
+            offline_help=args.offline_help,
             batch_review=args.batch_review,
             resume_review=args.resume_review,
             flow_review=args.flow_review,

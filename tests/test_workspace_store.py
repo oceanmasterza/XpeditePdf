@@ -382,3 +382,70 @@ def test_reject_hardlinked_records_before_modification(source, directory, name):
             slot.forget()
         assert alias.samefile(source)
     assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize("release", [True, False])
+def test_import_directory_contention(tmp_path, monkeypatch, release):
+    import ctypes
+
+    ancestor = tmp_path / "pinned"
+    folder = ancestor / "busy"
+    folder.mkdir(parents=True)
+    path = folder / "private.html"
+    path.write_bytes(b"local document")
+    system = store._volume(path)
+    # A real directory handle with DELETE access conflicts with the importer's
+    # no-delete sharing policy. No file or directory is marked for deletion.
+    handle = system.CreateFileW(str(folder), 0x10000, 7, None, 3, 0x02000000, None)
+    assert handle != ctypes.c_void_p(-1).value
+    waits = []
+    visits = []
+    volume = store._volume
+
+    def visit(source):
+        visits.append(source)
+        return volume(source)
+
+    def wait(delay):
+        nonlocal handle
+        waits.append(delay)
+        if release:
+            assert system.CloseHandle(handle)
+            handle = None
+            # Even the already pinned parents must be free while waiting.
+            moved = ancestor.rename(tmp_path / "temporary")
+            moved.rename(ancestor)
+
+    monkeypatch.setattr(store, "_volume", visit)
+    monkeypatch.setattr(store, "sleep", wait)
+    try:
+        if release:
+            with store.read_local(path) as stream:
+                assert stream.read() == b"local document"
+                with pytest.raises(PermissionError):
+                    ancestor.rename(tmp_path / "other")
+            assert waits == [0.01]
+        else:
+            with pytest.raises(OSError) as failure, store.read_local(path):
+                pytest.fail("Read through an active directory conflict")
+            assert failure.value.winerror == 32
+            assert str(path.parent) not in str(failure.value)
+            assert waits == [0.01, 0.03, 0.06]
+        assert visits == [path] * (len(waits) + 1)
+    finally:
+        if handle is not None:
+            system.CloseHandle(handle)
+    ancestor.rename(tmp_path / "released")
+
+
+def test_import_does_not_retry_missing_directory_or_busy_source(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "sleep", lambda _: pytest.fail("Unexpected retry"))
+    path = tmp_path / "missing" / "private.html"
+    with pytest.raises(FileNotFoundError) as failure, store.read_local(path):
+        pytest.fail("Unexpected import")
+    assert failure.value.winerror in (2, 3)
+    path.parent.mkdir()
+    path.write_bytes(b"held")
+    with path.open("r+b"), pytest.raises(OSError) as failure, store.read_local(path):
+        pytest.fail("Unexpected import")
+    assert failure.value.winerror == 32

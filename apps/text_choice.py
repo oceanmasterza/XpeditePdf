@@ -9,6 +9,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
     QGridLayout,
     QHBoxLayout,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -134,6 +136,26 @@ class TextChoice(QDialog):
             warning = "The proposed font differs from the original."
         self.reflow = info.get("reflow", False)
         self.lines = info.get("lines")
+        self.source_pairs = info.get("kerning", [])
+        if not isinstance(self.source_pairs, list) or (self.reflow and self.source_pairs):
+            raise ValueError("Invalid source kerning")
+        self.pairs = {}
+        for index, amount in self.source_pairs:
+            if type(index) is not int or not 0 < index < len(self.original) or index in self.pairs:
+                raise ValueError("Invalid kerning position")
+            self.pairs[index] = spacing_text(amount)
+        self.pair_index = None
+        self.leading = None
+        self.source_leading = info.get("leading")
+        if self.source_leading is not None and (
+            not self.reflow
+            or type(self.source_leading) not in (int, float)
+            or not 1.05 * self.source_points <= self.source_leading <= 2.25 * self.source_points
+        ):
+            raise ValueError("Invalid line height")
+        self.source_alignment = info.get("alignment", "left")
+        if self.source_alignment not in ("left", "center", "right"):
+            raise ValueError("Invalid paragraph alignment")
         if (
             type(self.reflow) is not bool
             or self.reflow
@@ -188,9 +210,29 @@ class TextChoice(QDialog):
         else:
             self.single_field(layout, note)
         self.field.selectAll()
-        self.note = label(note, "subtitle")
+        # Multiple link destinations can otherwise push Preview off the screen.
+        if (
+            self.reflow
+            and note
+            and (
+                len(note) > 200
+                or self.fontMetrics().horizontalAdvance(note) > 2 * (self.width() - 40)
+            )
+        ):
+            self.note = QTextEdit()
+            self.note.setPlainText(note)
+            self.note.setReadOnly(True)
+            self.note.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByKeyboard
+                | Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+            self.note.setAccessibleName("Paragraph editing instructions")
+            self.note.setTabChangesFocus(True)
+            self.note.setFixedHeight(3 * self.note.fontMetrics().lineSpacing() + 16)
+        else:
+            self.note = label(note, "subtitle")
         layout.addWidget(self.note)
-        self.note.setVisible(bool(self.note.text()))
+        self.note.setVisible(bool(note))
         self.consent = QCheckBox("Use the substitute font for this change", self)
         self.consent.setVisible(self.required)
         if self.required:
@@ -237,6 +279,13 @@ class TextChoice(QDialog):
             widget.installEventFilter(self)
         self.field.textChanged.connect(self.reset)
         if not self.reflow:
+            self.pair_gap.installEventFilter(self)
+            self.clear_pairs.installEventFilter(self)
+            self.field.textChanged.connect(self.clear_kerning)
+            self.field.cursorPositionChanged.connect(self.select_pair)
+            self.field.selectionChanged.connect(self.select_pair)
+            self.pair_gap.textChanged.connect(self.adjust_pair)
+            self.select_pair()
             self.spacing.installEventFilter(self)
             self.reset_spacing.installEventFilter(self)
             self.spacing.textChanged.connect(self.reset)
@@ -256,9 +305,28 @@ class TextChoice(QDialog):
         title = label("Replacement paragraph")
         title.setWordWrap(False)
         row.addWidget(title, 1)
-        shortcut = label("Enter to preview", "subtitle")
-        shortcut.setWordWrap(False)
-        row.addWidget(shortcut)
+        self.alignment = QComboBox()
+        self.alignment.setAccessibleName("Paragraph alignment")
+        self.alignment.setToolTip(
+            "Align within the widest selected line. Unchanged text keeps its line breaks."
+        )
+        for name in ("Left", "Center", "Right"):
+            self.alignment.addItem(name, name.lower())
+        self.alignment.setCurrentIndex(self.alignment.findData(self.source_alignment))
+        self.alignment.currentIndexChanged.connect(self.reset)
+        row.addWidget(self.alignment)
+        if self.source_leading is not None:
+            self.original_leading = spacing_text(round(self.source_leading, 6))
+            self.leading = QLineEdit(self.original_leading)
+            self.leading.setFixedWidth(80)
+            self.leading.setAccessibleName("Line height in points")
+            hint = f"Baseline distance in points. Original {self.original_leading}. Press Enter to preview."
+            self.leading.setToolTip(hint)
+            self.leading.setAccessibleDescription(hint)
+            self.leading.textChanged.connect(self.reset)
+            self.leading.installEventFilter(self)
+            row.addWidget(label("Line height (pt)"))
+            row.addWidget(self.leading)
         layout.addLayout(row)
         self.field = QPlainTextEdit(self.original)
         self.field.setAccessibleName("Replacement paragraph")
@@ -300,7 +368,82 @@ class TextChoice(QDialog):
         fields.addWidget(label("Character spacing (pt)"), 0, 1, 1, 2)
         fields.addWidget(self.spacing, 1, 1)
         fields.addWidget(self.reset_spacing, 1, 2)
+        self.pair_name = label("")
+        self.pair_name.setTextFormat(Qt.TextFormat.PlainText)
+        self.pair_gap = QLineEdit()
+        self.pair_gap.setFixedWidth(96)
+        self.pair_gap.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.pair_gap.setToolTip(
+            "Adjust one gap in points. Negative values bring letters closer. Editing the wording clears all pairs."
+        )
+        self.clear_pairs = QPushButton("Clear")
+        self.clear_pairs.setAccessibleName("Clear all kerning adjustments")
+        self.clear_pairs.clicked.connect(self.clear_kerning)
+        fields.addWidget(self.pair_name, 2, 0)
+        fields.addWidget(self.pair_gap, 2, 1)
+        fields.addWidget(self.clear_pairs, 2, 2)
         layout.addLayout(fields)
+
+    def select_pair(self):
+        value = self.field.text()
+        index = self.field.cursorPosition()
+        if self.field.hasSelectedText():
+            index = self.field.selectionStart() + 1 if len(self.field.selectedText()) == 2 else 0
+        # Qt indexes UTF-16 units. A non-BMP string cannot be encoded in a
+        # supported single-byte PDF font, so never guess its pair position.
+        if (
+            not 0 < index < len(value)
+            or any(c.isspace() for c in value[index - 1 : index + 1])
+            or not value.isascii()
+            and any(ord(c) > 65535 for c in value)
+        ):
+            index = None
+        self.pair_index = index
+        self.pair_gap.blockSignals(True)
+        self.pair_gap.setText(self.pairs.get(index, "0") if index else "")
+        self.pair_gap.blockSignals(False)
+        self.pair_gap.setEnabled(bool(index) and not self.pending)
+        self.pair_label()
+
+    def pair_label(self):
+        index = self.pair_index
+        if index:
+            pair = self.field.text()[index - 1 : index + 1]
+            self.pair_gap.setAccessibleName(
+                f"Kerning in points between {pair[0]} and {pair[1]} at {index}"
+            )
+            self.pair_name.setText(
+                f"Kerning (pt)   {pair[0]} | {pair[1]}    ·    {len(self.pairs)} set"
+            )
+        else:
+            self.pair_gap.setAccessibleName("Kerning in points")
+            self.pair_name.setText(
+                f"Place cursor between letters to kern   ·   {len(self.pairs)} set"
+            )
+
+    def clear_kerning(self):
+        self.pairs.clear()
+        self.select_pair()
+        self.reset()
+
+    def adjust_pair(self, raw):
+        if self.pair_index is None:
+            return
+        self.pairs[self.pair_index] = raw
+        if self.pair_amount(raw) == 0:
+            del self.pairs[self.pair_index]
+        self.reset()
+        self.pair_label()
+
+    @staticmethod
+    def pair_amount(raw):
+        raw = raw.strip().replace(",", ".")
+        if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", raw):
+            return None
+        return float(raw)
+
+    def kerning(self):
+        return [[i, self.pair_amount(raw)] for i, raw in sorted(self.pairs.items())]
 
     def eventFilter(self, widget, event):
         # Holding Enter on Preview must never also press Cancel or Apply when
@@ -311,7 +454,7 @@ class TextChoice(QDialog):
         ):
             if event.isAutoRepeat():
                 return True
-            if self.reflow and widget is self.field:
+            if self.reflow and widget in (self.field, self.leading):
                 self.request()
                 return True
         return super().eventFilter(widget, event)
@@ -332,6 +475,17 @@ class TextChoice(QDialog):
         value = float(text)
         return self.source_spacing if value == float(self.original_spacing) else value
 
+    def leading_value(self):
+        if self.leading is None:
+            return None
+        raw = self.leading.text().strip().replace(",", ".")
+        if not re.fullmatch(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", raw):
+            return None
+        value = float(raw)
+        if value == float(self.original_leading):
+            return self.source_leading
+        return value
+
     def options(self):
         result = dict(
             value=self.value(), allow_substitute=self.required and self.consent.isChecked()
@@ -339,6 +493,13 @@ class TextChoice(QDialog):
         spacing = self.spacing_value()
         if spacing != self.source_spacing:
             result["spacing"] = spacing
+        if self.reflow and (self.source_alignment != "left" or self.alignment.currentIndex()):
+            result["alignment"] = self.alignment.currentData()
+        if self.pairs:
+            result["kerning"] = self.kerning()
+        leading = self.leading_value()
+        if leading != self.source_leading:
+            result["leading"] = leading
         return result
 
     def value(self):
@@ -362,15 +523,34 @@ class TextChoice(QDialog):
         spacing = self.spacing_value()
         if not self.reflow:
             self.reset_spacing.setEnabled(not self.pending and spacing != self.source_spacing)
+            self.clear_pairs.setEnabled(not self.pending and bool(self.pairs))
+            self.pair_gap.setEnabled(not self.pending and self.pair_index is not None)
+        leading = self.leading_value()
+        styled = self.reflow and (
+            self.alignment.currentData() != self.source_alignment or leading != self.source_leading
+        )
+        low, high = 1.05 * self.source_points, 2.25 * self.source_points
         if self.pending:
             message = "Preparing preview…"
-        elif self.reflow and value == self.original:
-            message = "Change the paragraph to preview it."
+        elif self.leading is not None and (leading is None or not low <= leading <= high):
+            message = f"Enter a line height from {low:g} to {high:g} pt."
+        elif self.reflow and value == self.original and not styled:
+            message = "Change the wording, alignment or line height to preview it."
         elif self.reflow and (not value.strip() or not value.isprintable() or "  " in value):
             message = "Use one paragraph with single spaces between words."
         elif spacing is None or abs(spacing) > self.limit + 1e-9:
             message = f"Enter spacing from −{self.limit:g} to {self.limit:g} pt."
-        elif value == self.original and spacing == self.source_spacing:
+        elif any(
+            delta is None or abs(delta) > self.limit or abs(delta + spacing) > self.limit
+            for _, delta in self.kerning()
+        ):
+            message = f"Keep kerning and combined spacing within ±{self.limit:g} pt."
+        elif (
+            value == self.original
+            and spacing == self.source_spacing
+            and not styled
+            and self.kerning() == self.source_pairs
+        ):
             message = "Change the text or character spacing."
         elif not value.strip() or not value.isprintable():
             message = "Enter new text on one line."
@@ -401,7 +581,11 @@ class TextChoice(QDialog):
         self.request_id += 1
         request_id = self.request_id
         self.field.setEnabled(False)
-        if not self.reflow:
+        if self.reflow:
+            self.alignment.setEnabled(not self.pending)
+            if self.leading is not None:
+                self.leading.setEnabled(not self.pending)
+        else:
             self.spacing.setEnabled(False)
         self.consent.setEnabled(False)
         self.reset()
@@ -417,7 +601,11 @@ class TextChoice(QDialog):
     def finish_request(self):
         self.pending = False
         self.field.setEnabled(True)
-        if not self.reflow:
+        if self.reflow:
+            self.alignment.setEnabled(not self.pending)
+            if self.leading is not None:
+                self.leading.setEnabled(not self.pending)
+        else:
             self.spacing.setEnabled(True)
         self.consent.setEnabled(True)
         self.parentWidget().notify("Review the replacement before applying it.")
@@ -444,9 +632,15 @@ class TextChoice(QDialog):
         try:
             actual = points(data["size"])
             spacing = spacing_text(data["spacing"])
+            if data.get("kerning") != options.get("kerning"):
+                raise ValueError("Unexpected pair kerning")
             if data["spacing"] != options.get("spacing", self.source_spacing):
                 raise ValueError("Unexpected preview spacing")
             if self.reflow:
+                if data.get("alignment") != options.get("alignment"):
+                    raise ValueError("Unexpected paragraph alignment")
+                if data.get("leading") != options.get("leading"):
+                    raise ValueError("Unexpected line height")
                 used = data["lines"]
                 if (
                     type(used) is not int
@@ -467,13 +661,26 @@ class TextChoice(QDialog):
         description = f"{options['value']} in {self.font_name} at {actual}"
         if self.reflow:
             count = f"{used} of {self.lines} lines"
+            if "alignment" in options:
+                count += f"   ·   {self.alignment.currentText()} aligned"
+            if "leading" in options:
+                count += f"   ·   {options['leading']:g} pt line height"
             detail += f"   ·   {count}"
             description += f", {count}"
-            self.status.setText("Review the line breaks before applying.")
+            self.status.setText(
+                "Review the baselines and surrounding artwork."
+                if "leading" in options
+                else "Review the line breaks before applying."
+            )
         else:
             if data["spacing"] or "spacing" in options:
                 detail += f"   ·   {spacing} pt spacing"
             description += f", character spacing {spacing} pt"
+            if self.pairs:
+                detail += f"   ·   {len(self.pairs)} kerned"
+                description += ", kerning " + ", ".join(
+                    f"after character {i} {v:g} pt" for i, v in self.kerning()
+                )
             self.status.setText(
                 "Size adjusted to fit." if actual != self.source_size else "Original size retained."
             )

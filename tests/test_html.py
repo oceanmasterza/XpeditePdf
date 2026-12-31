@@ -295,3 +295,42 @@ def test_preserve(tmp_path, direction, mode):
     else:
         assert not out.exists()
     assert not list(tmp_path.glob(".pdf-work-*"))
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_directory_retry_before_html_conversion(tmp_path, monkeypatch, blocked):
+    import ctypes
+
+    from core import workspace_store as store
+
+    original, site, target = (tmp_path / name for name in ("note.pdf", "note.html", "copy.pdf"))
+    with pdf.open() as doc:
+        doc.new_page().insert_text((42, 72), "Harbour log")
+        doc.save(original)
+    send(original, site, last=1)
+    before = site.read_bytes()
+    pin = store._pin
+    attempts = []
+
+    def contend(stack, system, component, *, directory):
+        if component == tmp_path and directory:
+            attempts.append(component)
+            if len(attempts) == 1:
+                raise ctypes.WinError(32)
+            if blocked:
+                # A newly unavailable parent on the retry must end the import.
+                monkeypatch.setattr(system, "GetFileAttributesW", lambda _: 0x1000)
+        return pin(stack, system, component, directory=directory)
+
+    monkeypatch.setattr(store, "_pin", contend)
+    if blocked:
+        with pytest.raises(OSError):
+            receive(site, target)
+        assert not target.exists()
+    else:
+        assert receive(site, target)["count"] == 1
+        with closing(pdfium.PdfDocument(target)) as doc, closing(doc[0]) as page:
+            with closing(page.get_textpage()) as text:
+                assert text.get_text_range() == "Harbour log"
+    assert attempts == [tmp_path, tmp_path]
+    assert site.read_bytes() == before

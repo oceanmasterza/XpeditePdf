@@ -15,6 +15,7 @@ TURN_DELAY_MS = 0
 TURN_SETTLE_MS = 96
 TURN_RETRY_MS = 22
 TURN_WINDOW_S = 0.25
+PARK_DELAY_MS = 1500
 
 
 def reading_options(win):
@@ -43,6 +44,11 @@ class Navigation(QObject):
         self.turn_timer.setSingleShot(True)
         self.turn_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.turn_timer.timeout.connect(self._predict_turn)
+        self.park_timer = QTimer(self)
+        self.park_timer.setSingleShot(True)
+        self.park_timer.timeout.connect(self._release_render_cache)
+        self.awaiting_idle = False
+        window.bridge.drained.connect(self._parked_idle)
         self.idle = QTimer(self)
         self.idle.setSingleShot(True)
         self.idle.setTimerType(Qt.TimerType.PreciseTimer)
@@ -76,6 +82,58 @@ class Navigation(QObject):
             if key[0] in ("thumb", "prefetch", "tile"):
                 del win.bridge.queue[key]
 
+    def park(self):
+        """Keep the displayed canvases and detail tiles ready for the return trip."""
+        win = self.window
+        keep = {win.key}
+        # A tab switch cancels speculation, but a completed adjacent frame
+        # can still serve the very next wheel step without another render.
+        if (
+            win.key
+            and self.last_turn
+            and self.last_turn[0] == self.generation
+            and self.run_length >= 2
+        ):
+            revision, index, scale, dpr = win.key
+            keep.add((revision, index + self.last_turn[1], scale, dpr))
+        self.pause()
+        if win.flow is not None:
+            keep.update(win.flow.key_for(i) for i, page in win.flow.pages.items() if page.data)
+        for key in tuple(win.cache):
+            if key not in keep:
+                del win.cache[key]
+        self.awaiting_idle = False
+        if win.bridge.proc and not win.bridge.stopping:
+            self.park_timer.start(PARK_DELAY_MS)
+
+    def _parked_idle(self):
+        if self.awaiting_idle:
+            self._release_render_cache()
+
+    def _release_render_cache(self):
+        """Discard decoded scans only after the user settles on another tab."""
+        win = self.window
+        bridge = win.bridge
+        self.awaiting_idle = False
+        if (
+            win.workspace.current() is win
+            or win.workspace._closing
+            or win.password_path is not None
+            or win.print_job
+            or bridge.stopping
+            or bridge.dead
+            or not bridge.proc
+        ):
+            return
+        if bridge.current or bridge.queue:
+            # Never insert maintenance into an open, edit or render sequence.
+            # The bridge will notify us once the last callback has returned.
+            self.awaiting_idle = True
+            return
+        if not win.ready or win.busy:
+            return
+        bridge.submit("release_render_cache", lambda _: None)
+
     def active(self, *, review=None):
         shell = getattr(self.window, "workspace", None)
         return (
@@ -107,6 +165,10 @@ class Navigation(QObject):
             if self.interruption == prior:
                 self.caution = (epoch, self.generation + count)
             self.interruption = (epoch, self.generation, count)
+
+    def unpark(self):
+        self.awaiting_idle = False
+        self.park_timer.stop()
 
     def resume(self):
         if not self.active():

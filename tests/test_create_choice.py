@@ -122,8 +122,12 @@ def test_narrow_header_reserves_space_for_extension(win):
             width = metrics.horizontalAdvance(extra + suffix)
             title.resize(width, 30)
             title.show_name("Wide landscape " * 5 + suffix)
+            # Qt clamps resize requests to the header's minimum. With Segoe UI
+            # the entire extension can be much narrower than that minimum.
+            assert title.minimumWidth() == max(50, metrics.horizontalAdvance(suffix))
+            assert title.width() == max(width, title.minimumWidth())
             assert title.text().endswith(suffix)
-            assert metrics.horizontalAdvance(title.text()) <= width
+            assert metrics.horizontalAdvance(title.text()) <= title.contentsRect().width()
 
 
 def test_blank_custom_open_and_header(win, tmp_path, monkeypatch):
@@ -189,6 +193,44 @@ def test_image_order_keys_belong_to_the_list(win, monkeypatch, keypad):
     assert pane.options()["images"] == paths and pane.files.currentRow() == 0
     QTest.keyClick(pane.files, Qt.Key.Key_Delete, keypad)
     assert pane.options()["images"] == ["second.jpg"]
+    dialog.reject()
+
+
+def test_header_resizes_for_larger_font(win):
+    title = win.title
+    title.show_name("Wide landscape " * 5 + "copy.PDF")
+    font = title.font()
+    font.setPixelSize(44)
+    title.setFont(font)
+    assert title.minimumWidth() >= title.fontMetrics().horizontalAdvance(".PDF")
+    assert title.text().endswith(".PDF")
+
+
+def test_image_order_uses_selection_even_when_cursor_stays_behind(win, monkeypatch):
+    paths = ["first.jpg", "second.jpg", "third.jpg"]
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *_: (paths, "Images"))
+    win.welcome_create.click()
+    dialog = active(CreateChoice)
+    dialog.sources.button(1).click()
+    pane = dialog.images
+    pane.add.click()
+    files = pane.files
+    files.clearSelection()
+    assert files.currentRow() == 0
+    assert not any(button.isEnabled() for button in (pane.up, pane.down, pane.remove))
+    pane.shift(1)
+    pane.drop()
+    assert pane.options()["images"] == paths
+    files.item(2).setSelected(True)
+    assert files.currentRow() == 0
+    assert pane.up.isEnabled() and not pane.down.isEnabled()
+    pane.up.click()
+    assert pane.options()["images"] == [paths[0], paths[2], paths[1]]
+    files.clearSelection()
+    files.item(0).setSelected(True)
+    assert files.currentRow() == 1
+    pane.remove.click()
+    assert pane.options()["images"] == paths[:0:-1]
     dialog.reject()
 
 

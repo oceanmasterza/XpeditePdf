@@ -18,25 +18,28 @@ OLD = ("The first measurements", "were taken in the yard.", "No debris.")
 NEW = ("The survey was ready", "before dawn at the bay", "with no risks found.")
 
 
-def report(lines, layout):
+def report(lines, layout, leading=22):
     buffer = BytesIO()
     c = Canvas(buffer, pagesize=(370, 290), invariant=True)
     c.saveState()
     if layout == "scaled":
         c.translate(6, 9)
         c.scale(1.2, 1.2)
-    if layout in ("shared", "array"):
+    if layout in ("shared", "array", "compact", "aligned"):
         c.setFont("Courier", 14)
         for i, line in enumerate(lines):
-            y = 202 - 22 * i
-            if layout == "array":
+            y = 202 - leading * i
+            if layout == "compact":
+                c.addLiteral(f"BT 1 0 0 1 32 {y} Tm [0({line})0] TJ ET")
+            elif layout == "array":
                 c.addLiteral(f"BT 1 0 0 1 32 {y} Tm [0 ({line}) 0] TJ ET")
             else:
-                c.drawString(32, y, line)
+                x = 32 + (max(map(len, OLD)) - len(line)) * 8.4 if layout == "aligned" else 32
+                c.drawString(x, y, line)
     else:
         # T* moves down from the original line matrix after each Tj.
         block = c.beginText(32, 202)
-        block.setFont("Courier", 14, 15.5 if layout == "tight" else 22)
+        block.setFont("Courier", 14, 15.5 if layout == "tight" else leading)
         if layout == "surrounded":
             block.textLine("BEFORE")
         for line in lines:
@@ -121,3 +124,88 @@ def test_paragraph_stream_recovery_and_undo(tmp_path, layout):
             else:
                 compare(report(lines, layout), output.read_bytes())
             assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize("layout", ["array", "compact", "shared"])
+def test_right_alignment_leaves_other_stream_users_unchanged(tmp_path, layout):
+    source, saved = tmp_path / "source.pdf", tmp_path / "aligned.pdf"
+    original = shared_input() if layout == "shared" else report(OLD, layout)
+    source.write_bytes(original)
+    with closing(Session(source)) as session:
+        words = session.render(0, 1)[0]["words"][:-2]
+        edit(session, rects=[w[:4] for w in words], value=" ".join(OLD), alignment="right")
+        session.save(saved, Event())
+    assert source.read_bytes() == original
+    if layout == "shared":
+        before = PdfReader(BytesIO(original), strict=True).pages[1]
+        after = PdfReader(saved, strict=True).pages[1]
+        assert before.get_contents().get_data() == after.get_contents().get_data()
+    with (
+        pdfium.PdfDocument(saved.read_bytes()) as actual,
+        pdfium.PdfDocument(report(OLD, "aligned")) as expected,
+    ):
+        assert (
+            ImageChops.difference(
+                actual[0].render(scale=2).to_pil().convert("RGB"),
+                expected[0].render(scale=2).to_pil().convert("RGB"),
+            ).getbbox()
+            is None
+        )
+
+
+@pytest.mark.parametrize("layout", ["array", "compact", "shared", "surrounded"])
+def test_repeated_alignment_restores_stream_geometry(tmp_path, layout):
+    source = tmp_path / "original.pdf"
+    original = shared_input() if layout == "shared" else report(OLD, layout)
+    source.write_bytes(original)
+    with closing(Session(source)) as session:
+        for old, new in (("left", "center"), ("center", "right"), ("right", "left")):
+            start = int(layout == "surrounded")
+            words = session.render(0, 1)[0]["words"][start : start + len(" ".join(OLD).split())]
+            boxes = [w[:4] for w in words]
+            assert session.text_info(0, boxes, Event())["alignment"] == old
+            edit(session, rects=boxes, value=" ".join(OLD), alignment=new)
+    with closing(Session(source)) as session:
+        (entry,) = session.journal.scan()
+        session.recover(entry["id"], Event())
+        saved = tmp_path / "recovered.pdf"
+        session.save(saved, Event())
+    if layout == "shared":
+        compare_shared(original, OLD, saved.read_bytes())
+    else:
+        compare(original, saved.read_bytes())
+    assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize("layout", ["array", "compact", "scaled", "shared"])
+def test_line_height_in_text_streams(tmp_path, layout):
+    source = tmp_path / "source.pdf"
+    source.write_bytes(report(OLD, layout))
+    with closing(Session(source)) as session:
+        words = session.render(0, 1)[0]["words"][:-2]
+        height = 27 * (1.2 if layout == "scaled" else 1)
+        edit(session, rects=[w[:4] for w in words], value=" ".join(OLD), leading=height)
+        saved = tmp_path / "result.pdf"
+        session.save(saved, Event())
+    compare(report(OLD, layout, leading=27), saved.read_bytes())
+
+
+@pytest.mark.parametrize("layout", ["surrounded", "compact", "scaled"])
+def test_repeated_line_height_preserves_following_text(tmp_path, layout):
+    source = tmp_path / "source.pdf"
+    original = report(OLD, layout)
+    source.write_bytes(original)
+    with closing(Session(source)) as session:
+        scale = 1.2 if layout == "scaled" else 1
+        for height in (20, 21.5, 22):
+            start = int(layout == "surrounded")
+            words = session.render(0, 1)[0]["words"][start : start + len(" ".join(OLD).split())]
+            boxes = [w[:4] for w in words]
+            edit(session, rects=boxes, value=" ".join(OLD), leading=height * scale)
+            updated = session.render(0, 1)[0]["words"][start : start + len(words)]
+            info = session.text_info(0, [w[:4] for w in updated], Event())
+            assert info["leading"] == pytest.approx(height * scale)
+        saved = tmp_path / "restored.pdf"
+        session.save(saved, Event())
+    compare(original, saved.read_bytes())
+    assert source.read_bytes() == original

@@ -93,6 +93,7 @@ def test_adaptive_and_aliases(host):
     d.query.setText("Split into files…")
     assert d.current().name == "Split into files…"
     assert query(d, "merge").name == "Append PDF…"
+    assert query(d, "move shape").name == "Edit vector path…"
     assert query(d, "shifted pages").name == "Compare PDFs with shifted pages…"
     assert query(d, "workspace").button is w.documents_menu
     assert query(d, "sideBaR").name == "Show or hide pages"

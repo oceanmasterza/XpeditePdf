@@ -9,7 +9,7 @@ ORIGINAL = ("Check the pier.", "Record the tide levels.", "File it.")
 REVISED = ("Inspect the west pier", "before next high tide,", "then log all readings.")
 
 
-def sheet(*, revised=False):
+def sheet(*, revised=False, centered=False, leading=24, lines=None):
     data = BytesIO()
     canvas = Canvas(data, pagesize=(540, 386), invariant=True)
     canvas.setTitle("Pier inspection")
@@ -33,8 +33,10 @@ def sheet(*, revised=False):
     text(32, 285, "Pier inspection", "Helvetica-Bold", 30)
     text(32, 260, "North basin    /    West landing    /    Tide station 4", "Helvetica", 12, teal)
     text(32, 214, "01     INSTRUCTIONS", "Helvetica-Bold", 10, clay)
-    for y, line in zip((184, 160, 136), REVISED if revised else ORIGINAL, strict=True):
-        text(32, y, line, "Helvetica", 14)
+    width = max(canvas.stringWidth(line, "Helvetica", 14) for line in ORIGINAL)
+    for index, line in enumerate(lines or (REVISED if revised else ORIGINAL)):
+        inset = (width - canvas.stringWidth(line, "Helvetica", 14)) / 2 if centered else 0
+        text(32 + inset, 184 - index * leading, line, "Helvetica", 14)
     # The graphic intentionally has no words at the height of the paragraph.
     rect(265, 110, 243, 120, pale)
     rect(284, 173, 189, 10, ink)

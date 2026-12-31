@@ -43,6 +43,7 @@ def checkpoint(root, *, broken_link=False, product="XpeditePdf"):
 def test_publish_and_preserve_existing_kit(tmp_path, product):
     checkpoint(tmp_path, product=product)
     kit.assemble(tmp_path, REV)
+    kit.verify(tmp_path, REV)
     target = tmp_path / "build" / f"owner-local-{REV}"
     files = kit._inventory(target)
     files.pop("local-checksums.json")
@@ -132,3 +133,23 @@ def test_installed_bridge_requires_exact_unregistered_copy(tmp_path, change, pro
         (installed / name).write_bytes(b"changed")
     with pytest.raises(RuntimeError):
         installed_files(installed, suite)
+
+
+@pytest.mark.parametrize("change", ["sample", "launcher", "extra", "checksums"])
+def test_verify_existing_kit_rejects_changed_files_without_repair(tmp_path, change):
+    checkpoint(tmp_path)
+    kit.assemble(tmp_path, REV)
+    folder = tmp_path / "build" / f"owner-local-{REV}"
+    index = folder / "local-checksums.json"
+    if change == "checksums":
+        index.write_text("{}")
+    else:
+        path = {"sample": "Samples/1.pdf", "launcher": "XpeditePdf/Reader.exe", "extra": "x"}
+        (folder / path[change]).write_bytes(b"unexpected")
+        inventory = kit._inventory(folder)
+        inventory.pop(index.name)
+        index.write_text(json.dumps(inventory))
+    before = kit._inventory(folder)
+    with pytest.raises(ValueError, match="Owner kit"):
+        kit.verify(tmp_path, REV)
+    assert kit._inventory(folder) == before

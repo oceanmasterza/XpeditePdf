@@ -146,7 +146,17 @@ class DocumentWorker:
 
 # Permission to read an authenticated original is independent of which
 # commands can borrow the initial document of an unrestricted session.
-_READ = ("render", "thumb", "prefetch", "tile", "find", "slide", "outline", "page_links")
+_READ = (
+    "render",
+    "thumb",
+    "prefetch",
+    "tile",
+    "find",
+    "slide",
+    "outline",
+    "page_links",
+    "release_render_cache",
+)
 _MARKS = ("marks", "find_marks", "document_marks", "note_info", "ink_info")
 _VIEW = (*_READ, *_MARKS)
 
@@ -351,6 +361,10 @@ def run(pipe, cancel, discarded=None):
                         try_source = data["count"] >= 25_000 and fresh.stamp[2] <= 24 << 20
                 elif action == "recover":
                     data = doc.recover(cancel=cancel, **request)
+                elif action == "release_render_cache":
+                    # Leave the source cursor, pending challenges and undo state intact.
+                    doc.release_render_cache()
+                    data = {}
                 elif action in _VIEW:
                     # No reason to create a second cursor solely for an
                     # outline requested before the first display command.
@@ -500,6 +514,31 @@ def run(pipe, cancel, discarded=None):
                 elif action == "text_preview":
                     try:
                         data, raster = doc.text_preview(**request, cancel=cancel)
+                    except ValueError as exc:
+                        data = dict(error=str(exc))
+                elif action in (
+                    "vectors",
+                    "visibility",
+                    "background",
+                    "image_paint",
+                    "edit_link",
+                    "table_row",
+                ):
+                    if action == "table_row":
+                        from .table_row import review
+                    elif action == "edit_link":
+                        from .edit_link import review
+                    elif action == "image_paint":
+                        from .image_paint import review
+                    elif action == "background":
+                        from .background import review
+                    elif action == "visibility":
+                        from .visibility import review
+                    else:
+                        from .vectors import review
+
+                    try:
+                        data, raster = review(doc, cancel=cancel, **request)
                     except ValueError as exc:
                         data = dict(error=str(exc))
                 elif action == "images":
